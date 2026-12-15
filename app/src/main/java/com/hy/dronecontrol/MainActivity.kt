@@ -183,37 +183,19 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun decodeGps(data: ByteArray): Pair<Double, Double>? {
-        // Try type 140 / 157 (GPS packets): lat/lon typically at offset 3 or 4 as int32 x1e7
-        if (data.size >= 8) {
-            val type = data[0].toInt() and 0xFF
-            val candidates = mutableListOf<Pair<Int,Int>>()
-            // type 140 (0x8C) and 157 (0x9D) known GPS packets
-            if (type == 140 || type == 157) {
-                // try several offsets
-                for (off in listOf(3, 4, 5, 6, 7, 8)) {
-                    if (off + 8 <= data.size) {
-                        val lat = readInt32LE(data, off).toDouble() / 1e7
-                        val lon = readInt32LE(data, off + 4).toDouble() / 1e7
-                        if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
-                            Logger.log("GPS", "decoded type=$type off=$off lat=$lat lon=$lon")
-                            return Pair(lat, lon)
-                        }
-                        // try lon first
-                        val lat2 = readInt32LE(data, off + 4).toDouble() / 1e7
-                        val lon2 = readInt32LE(data, off).toDouble() / 1e7
-                        if (lat2 in -90.0..90.0 && lon2 in -180.0..180.0 && (lat2 != 0.0 || lon2 != 0.0)) {
-                            Logger.log("GPS", "decoded type=$type off=$off (swapped) lat=$lat2 lon=$lon2")
-                            return Pair(lat2, lon2)
-                        }
-                    }
-                }
-            }
-            // fallback: original heuristic (first 8 bytes)
-            val lat = readInt32LE(data, 0).toDouble() / 1e7
-            val lon = readInt32LE(data, 4).toDouble() / 1e7
-            if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
-                return Pair(lat, lon)
-            }
+        if (data.size < 4) return null
+        if (data[0].toInt() and 0xFF != 0x58) return null
+        val type = data[1].toInt() and 0xFF
+        val size = data[2].toInt() and 0xFF
+        // GPS packets: type 140 (0x8C) and 157 (0x9D)
+        if (type != 140 && type != 157) return null
+        if (data.size < 3 + size + 1) return null
+        // body starts at data[3]; lat/lon at body[0..7] (AirplaneLat, AirplaneLon) x1e7
+        val lat = readInt32LE(data, 3).toDouble() / 1e7
+        val lon = readInt32LE(data, 7).toDouble() / 1e7
+        if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
+            Logger.log("GPS", "decoded type=$type lat=$lat lon=$lon")
+            return Pair(lat, lon)
         }
         return null
     }
