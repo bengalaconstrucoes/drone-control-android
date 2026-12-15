@@ -2,55 +2,101 @@ package com.hy.dronecontrol
 
 import android.media.MediaCodec
 import android.media.MediaFormat
-import android.util.Log
 import android.view.Surface
+import java.net.InetSocketAddress
 import java.net.Socket
 
+// Le o stream de video (TCP 4646) e decodifica direto na SurfaceView.
+// Tenta H.264; se falhar, tenta H.265.
 class VideoDecoder(private val surface: Surface) {
+    @Volatile private var running = false
     private var codec: MediaCodec? = null
-    private var running = false
-    private val thread = Thread {
+    private var socket: Socket? = null
+    private var thread: Thread? = null
+
+    fun start() {
+        if (running) return
+        running = true
+        thread = Thread({ loop() }, "video-dec").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    fun stop() {
+        running = false
+        try {
+            socket?.close()
+        } catch (_: Exception) {
+        }
+        socket = null
+        try {
+            codec?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            codec?.release()
+        } catch (_: Exception) {
+        }
+        codec = null
+    }
+
+    private fun loop() {
         val mimes = listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
         for (mime in mimes) {
-            running = true
+            if (!running) return
             try {
-                val format = MediaFormat.createVideoFormat(mime, 1280, 720)
-                codec = MediaCodec.createDecoderByType(mime)
-                codec?.configure(format, surface, null, 0)
-                codec?.start()
-                val socket = Socket(DroneProtocol.DRONE_IP, DroneProtocol.TCP_PORT)
-                val input = socket.getInputStream()
-                val buf = ByteArray(65536)
-                var ok = false
-                while (running) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    val idx = codec?.dequeueInputBuffer(10000) ?: -1
-                    if (idx >= 0) {
-                        val ib = codec?.getInputBuffer(idx)
-                        ib?.clear()
-                        ib?.put(buf, 0, n)
-                        codec?.queueInputBuffer(idx, 0, n, 0, 0)
-                        ok = true
-                    }
-                    val info = MediaCodec.BufferInfo()
-                    var outIdx = codec?.dequeueOutputBuffer(info, 10000) ?: -1
-                    while (outIdx >= 0) {
-                        codec?.releaseOutputBuffer(outIdx, true)
-                        outIdx = codec?.dequeueOutputBuffer(info, 0) ?: -1
-                    }
-                }
-                socket.close()
-                if (ok) break
+                decode(mime)
             } catch (e: Exception) {
-                Log.e("VideoDecoder", "err $mime: $e")
-                codec?.stop()
-                codec?.release()
+                Logger.log("VID", "erro $mime: $e")
+            } finally {
+                try {
+                    codec?.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    codec?.release()
+                } catch (_: Exception) {
+                }
                 codec = null
-                running = false
+                try {
+                    socket?.close()
+                } catch (_: Exception) {
+                }
+                socket = null
             }
         }
     }
-    fun start() { if (!running) thread.start() }
-    fun stop() { running = false }
+
+    private fun decode(mime: String) {
+        val format = MediaFormat.createVideoFormat(mime, 1280, 720)
+        val c = MediaCodec.createDecoderByType(mime)
+        codec = c
+        c.configure(format, surface, null, 0)
+        c.start()
+
+        val s = Socket()
+        socket = s
+        s.connect(InetSocketAddress(DroneProtocol.DRONE_IP, DroneProtocol.TCP_PORT), 3000)
+        val input = s.getInputStream()
+        val buf = ByteArray(65536)
+        Logger.log("VID", "conectado $mime")
+        while (running) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            val idx = c.dequeueInputBuffer(10000)
+            if (idx >= 0) {
+                val ib = c.getInputBuffer(idx)
+                ib?.clear()
+                ib?.put(buf, 0, n)
+                c.queueInputBuffer(idx, 0, n, 0, 0)
+            }
+            val info = MediaCodec.BufferInfo()
+            var outIdx = c.dequeueOutputBuffer(info, 0)
+            while (outIdx >= 0) {
+                c.releaseOutputBuffer(outIdx, true)
+                outIdx = c.dequeueOutputBuffer(info, 0)
+            }
+        }
+    }
 }

@@ -1,20 +1,33 @@
 package com.hy.dronecontrol
 
+import android.content.Context
+import android.graphics.Color
+import android.net.ConnectivityManager
 import android.os.Bundle
-import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
+import org.osmdroid.views.overlay.Polyline
 import java.io.File
+import java.util.Locale
 
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val link = DroneLink()
@@ -25,17 +38,36 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var edOverlap: EditText
     private lateinit var edSpeed: EditText
     private lateinit var spCam: Spinner
+
     private var videoDecoder: VideoDecoder? = null
-    private var droneMarker: org.osmdroid.views.overlay.Marker? = null
+    private var videoWanted = false
+    private var surface: Surface? = null
+
+    private var droneMarker: Marker? = null
     private val polyPoints = mutableListOf<GeoPoint>()
-    private var polyOverlay: org.osmdroid.views.overlay.Polygon? = null
-    private var lastMission: List<Pair<Double, Double>> = emptyList()
+    private var polyOverlay: Polygon? = null
+    private var polyClosed = false
+    private val routeOverlays = mutableListOf<Polyline>()
+    private var lastMission: MissionPlanner.Mission? = null
+    private var lastGps: Pair<Double, Double>? = null
+    private var lastMsg = "Toque Conectar"
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val statusTick = object : Runnable {
+        override fun run() {
+            refreshStatus()
+            handler.postDelayed(this, 2000)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Logger.init(applicationContext)
         Logger.log("APP", "onCreate")
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
         setContentView(R.layout.activity_main)
+
         tvStatus = findViewById(R.id.status)
         map = findViewById(R.id.map)
         videoView = findViewById(R.id.video)
@@ -43,175 +75,397 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         edOverlap = findViewById(R.id.edOverlap)
         edSpeed = findViewById(R.id.edSpeed)
         spCam = findViewById(R.id.spCam)
+
         val cams = arrayOf("1080p", "2K", "4K")
         spCam.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, cams)
+
         videoView.holder.addCallback(this)
+
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
-        val center = GeoPoint(-8.05, -34.90)
         map.controller.setZoom(15.0)
-        map.controller.setCenter(center)
+        map.controller.setCenter(GeoPoint(-8.05, -34.90))
+
         val receiver = object : org.osmdroid.events.MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+                if (polyClosed) {
+                    lastMsg = "Area fechada. Use Desfazer ou Limpar."
+                    refreshStatus()
+                    return true
+                }
                 polyPoints.add(p)
+                clearRoute()
                 updatePoly()
-                tvStatus.text = "Area: ${polyPoints.size} pontos"
+                lastMsg = "Area: ${polyPoints.size} pontos"
+                refreshStatus()
                 return true
             }
+
             override fun longPressHelper(p: GeoPoint): Boolean = false
         }
-        map.overlays.add(org.osmdroid.views.overlay.MapEventsOverlay(receiver))
+        map.overlays.add(MapEventsOverlay(receiver))
+
         link.onPacket = { data ->
-            Logger.log("GPS", "packet ${data.size} bytes type=${if (data.isNotEmpty()) data[0].toInt() and 0xFF else -1}")
             val gps = decodeGps(data)
             if (gps != null) {
-                val (lat, lon) = gps
+                lastGps = gps
                 runOnUiThread {
                     if (droneMarker == null) {
-                        droneMarker = org.osmdroid.views.overlay.Marker(map)
-                        droneMarker?.setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
+                        droneMarker = Marker(map)
+                        droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                         droneMarker?.title = "Drone"
                         map.overlays.add(droneMarker)
                     }
-                    droneMarker?.position = GeoPoint(lat, lon)
+                    droneMarker?.position = GeoPoint(gps.first, gps.second)
                     map.invalidate()
-                    tvStatus.text = "Drone: %.6f, %.6f".format(lat, lon)
+                    refreshStatus()
                 }
             }
         }
-        link.onProgress = { sent, total ->
-            runOnUiThread { tvStatus.text = "Enviando $sent/$total" }
+        link.onStatus = { s ->
+            runOnUiThread {
+                lastMsg = s
+                refreshStatus()
+            }
         }
+        link.onProgress = { sent, total ->
+            runOnUiThread {
+                lastMsg = "Enviando $sent/$total"
+                refreshStatus()
+            }
+        }
+
         findViewById<Button>(R.id.btnConnect).setOnClickListener {
-            link.open()
-            tvStatus.text = "Conectado (UDP)"
+            if (link.isOpen) {
+                lastMsg = "Ja conectado"
+            } else {
+                link.open()
+            }
+            refreshStatus()
         }
         findViewById<Button>(R.id.btnAuto).setOnClickListener {
             edAlt.setText("100")
             edOverlap.setText("75")
             edSpeed.setText("5")
             spCam.setSelection(0)
-            tvStatus.text = "Auto: 100m, 75%, 5m/s, 1080p"
+            lastMsg = "Auto: 100m, 75%, 5m/s, 1080p"
+            refreshStatus()
         }
         findViewById<Button>(R.id.btnMission).setOnClickListener {
-            Thread {
-                runOnUiThread { tvStatus.text = "Gerando missao..." }
-                val poly = polyPoints.map { Pair(it.latitude, it.longitude) }
-                if (poly.size < 3) {
-                    runOnUiThread { tvStatus.text = "Desenhe area (>=3 pts)" }
-                    return@Thread
-                }
-                val alt = edAlt.text.toString().toDoubleOrNull() ?: 100.0
-                val ov = (edOverlap.text.toString().toDoubleOrNull() ?: 75.0) / 100.0
-                val spd = edSpeed.text.toString().toDoubleOrNull() ?: 5.0
-                val cam = when (spCam.selectedItemPosition) { 1 -> MissionPlanner.CAM_2K; 2 -> MissionPlanner.CAM_4K; else -> MissionPlanner.CAM_1080P }
-                val pts = MissionPlanner.plan(poly, alt, cam, ov, 0.70, spd)
-                lastMission = pts
-                runOnUiThread { tvStatus.text = "Enviando ${pts.size} pontos..." }
-                link.sendWaypoints(pts, alt.toInt(), spd, true)
-                runOnUiThread { tvStatus.text = "Missao enviada (${pts.size} pts)" }
-            }.start()
+            if (polyPoints.size < 3) {
+                lastMsg = "Desenhe a area (min. 3 pontos)"
+                refreshStatus()
+                return@setOnClickListener
+            }
+            generateMission()
         }
         findViewById<Button>(R.id.btnPhoto).setOnClickListener {
             link.sendPhoto()
-            tvStatus.text = "Foto pedida"
+            lastMsg = "Foto pedida"
+            refreshStatus()
         }
         findViewById<Button>(R.id.btnVidStart).setOnClickListener {
             link.startVideo()
-            tvStatus.text = "Video iniciado"
+            videoWanted = true
+            lastMsg = "Video ligado"
+            refreshStatus()
+            Thread {
+                try {
+                    Thread.sleep(800)
+                } catch (_: InterruptedException) {
+                }
+                runOnUiThread {
+                    if (videoWanted) {
+                        val s = surface
+                        if (s != null && videoDecoder == null) {
+                            videoDecoder = VideoDecoder(s)
+                            videoDecoder?.start()
+                        }
+                    }
+                }
+            }.start()
         }
         findViewById<Button>(R.id.btnVidStop).setOnClickListener {
+            videoWanted = false
+            videoDecoder?.stop()
+            videoDecoder = null
             link.stopVideo()
-            tvStatus.text = "Video parado"
+            lastMsg = "Video desligado"
+            refreshStatus()
         }
         findViewById<Button>(R.id.btnClosePoly).setOnClickListener {
-            if (polyPoints.size >= 3 && polyPoints.first() != polyPoints.last()) {
-                polyPoints.add(polyPoints.first())
+            if (polyPoints.size < 3) {
+                lastMsg = "Coloque pelo menos 3 pontos"
+            } else {
+                polyClosed = true
                 updatePoly()
-                tvStatus.text = "Poligono fechado (${polyPoints.size} pts)"
+                lastMsg = "Poligono fechado (${polyPoints.size} pts)"
             }
+            refreshStatus()
         }
-        findViewById<Button>(R.id.btnKml).setOnClickListener {
-            if (lastMission.isEmpty()) {
-                tvStatus.text = "Gere missao primeiro"
-                return@setOnClickListener
-            }
-            try {
-                val dir = getExternalFilesDir(null)
-                val f = File(dir, "missao.kml")
-                val sb = StringBuilder()
-                sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>M</name><Placemark><LineString><coordinates>")
-                val alt = edAlt.text.toString().toDoubleOrNull() ?: 100.0
-                for (p in lastMission) sb.append("%.7f,%.7f,%.0f ".format(p.second, p.first, alt))
-                sb.append("</coordinates></LineString></Placemark></Document></kml>")
-                f.writeText(sb.toString())
-                tvStatus.text = "KML salvo: ${f.absolutePath}"
-            } catch (e: Exception) {
-                tvStatus.text = "Erro KML: $e"
-            }
-        }
+        findViewById<Button>(R.id.btnKml).setOnClickListener { exportKml() }
         findViewById<Button>(R.id.btnStop).setOnClickListener {
+            videoWanted = false
+            videoDecoder?.stop()
+            videoDecoder = null
             link.close()
-            link.open()
-            tvStatus.text = "Conexao reiniciada"
+            lastMsg = "Conexao parada"
+            refreshStatus()
         }
         findViewById<Button>(R.id.btnClear).setOnClickListener {
             polyPoints.clear()
-            if (polyOverlay != null) map.overlays.remove(polyOverlay)
-            polyOverlay = null
-            map.invalidate()
-            tvStatus.text = "Area limpa"
+            polyClosed = false
+            clearRoute()
+            updatePoly()
+            lastMsg = "Area limpa"
+            refreshStatus()
+        }
+        findViewById<Button>(R.id.btnUndo).setOnClickListener {
+            if (polyPoints.isNotEmpty()) {
+                polyPoints.removeAt(polyPoints.size - 1)
+                polyClosed = false
+                clearRoute()
+                updatePoly()
+                lastMsg = "Area: ${polyPoints.size} pontos"
+            }
+            refreshStatus()
+        }
+        findViewById<Button>(R.id.btnCenter).setOnClickListener {
+            val gps = lastGps
+            if (gps != null) {
+                map.controller.setZoom(18.0)
+                map.controller.setCenter(GeoPoint(gps.first, gps.second))
+            } else if (polyPoints.isNotEmpty()) {
+                zoomToPoints(polyPoints)
+            } else {
+                lastMsg = "Sem GPS do drone"
+            }
+            refreshStatus()
         }
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        videoDecoder = VideoDecoder(holder.surface)
-        videoDecoder?.start()
+    private fun generateMission() {
+        val alt = edAlt.text.toString().toDoubleOrNull()
+        val ovPct = edOverlap.text.toString().toDoubleOrNull()
+        val spd = edSpeed.text.toString().toDoubleOrNull()
+        if (alt == null || alt !in 1.0..500.0) {
+            lastMsg = "Altitude invalida (1 a 500 m)"
+            refreshStatus()
+            return
+        }
+        if (ovPct == null || ovPct !in 0.0..95.0) {
+            lastMsg = "Sobreposicao invalida (0 a 95%)"
+            refreshStatus()
+            return
+        }
+        if (spd == null || spd <= 0.0) {
+            lastMsg = "Velocidade invalida"
+            refreshStatus()
+            return
+        }
+        val cam = when (spCam.selectedItemPosition) {
+            1 -> MissionPlanner.CAM_2K
+            2 -> MissionPlanner.CAM_4K
+            else -> MissionPlanner.CAM_1080P
+        }
+        val poly = polyPoints.map { Pair(it.latitude, it.longitude) }
+        lastMsg = "Gerando missao..."
+        refreshStatus()
+        Thread {
+            try {
+                val m = MissionPlanner.plan(poly, alt, cam, ovPct / 100.0, 0.70, spd)
+                runOnUiThread { showMission(m) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    lastMsg = "Erro: ${e.message}"
+                    refreshStatus()
+                }
+            }
+        }.start()
     }
+
+    private fun showMission(m: MissionPlanner.Mission) {
+        lastMission = m
+        clearRoute()
+        for (l in m.lines) {
+            val route = Polyline(map)
+            route.setPoints(listOf(GeoPoint(l.lat1, l.lon1), GeoPoint(l.lat2, l.lon2)))
+            route.outlinePaint.color = Color.rgb(0, 140, 255)
+            route.outlinePaint.strokeWidth = 4f
+            map.overlays.add(route)
+            routeOverlays.add(route)
+        }
+        val all = polyPoints + m.waypoints.map { GeoPoint(it.lat, it.lon) }
+        zoomToPoints(all)
+        map.invalidate()
+
+        val summary = String.format(
+            Locale.US, "%d fotos, %.0f m, ~%.0f min, GSD %.1f cm",
+            m.photos, m.distance, m.timeS / 60.0, m.gsdCm
+        )
+        lastMsg = "Missao: $summary"
+        refreshStatus()
+        AlertDialog.Builder(this)
+            .setTitle("Enviar missao?")
+            .setMessage("$summary\n\nAltura: ${edAlt.text} m\nPontos: ${m.waypoints.size}\n\nEnviar para o drone agora?")
+            .setPositiveButton("Enviar") { _, _ -> sendMission(m) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun sendMission(m: MissionPlanner.Mission) {
+        if (!link.isOpen) {
+            lastMsg = "Toque Conectar antes de enviar"
+            refreshStatus()
+            return
+        }
+        Thread {
+            val n = link.sendWaypoints(m.waypoints)
+            runOnUiThread {
+                lastMsg = if (n == m.waypoints.size) "Missao enviada (${n} pts)"
+                else "Envio interrompido ($n/${m.waypoints.size})"
+                refreshStatus()
+            }
+        }.start()
+    }
+
+    private fun clearRoute() {
+        for (r in routeOverlays) map.overlays.remove(r)
+        routeOverlays.clear()
+        lastMission = null
+        map.invalidate()
+    }
+
+    private fun zoomToPoints(points: List<GeoPoint>) {
+        if (points.isEmpty()) return
+        try {
+            map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), true, 80)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun exportKml() {
+        val m = lastMission
+        if (m == null) {
+            lastMsg = "Gere a missao primeiro"
+            refreshStatus()
+            return
+        }
+        try {
+            val dir = getExternalFilesDir(null) ?: filesDir
+            val f = File(dir, "missao.kml")
+            val alt = edAlt.text.toString().toDoubleOrNull() ?: 100.0
+            val sb = StringBuilder()
+            sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+            sb.append("<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>Missao drone</name>")
+            sb.append("<Style id=\"line\"><LineStyle><color>ff0000ff</color><width>2</width></LineStyle></Style>")
+            for (l in m.lines) {
+                sb.append("<Placemark><styleUrl>#line</styleUrl><LineString><tessellate>1</tessellate><coordinates>")
+                sb.append(String.format(Locale.US, "%.7f,%.7f,%.0f %.7f,%.7f,%.0f", l.lon1, l.lat1, alt, l.lon2, l.lat2, alt))
+                sb.append("</coordinates></LineString></Placemark>")
+            }
+            for ((i, w) in m.waypoints.withIndex()) {
+                sb.append(String.format(Locale.US, "<Placemark><name>P%d</name><Point><coordinates>%.7f,%.7f,%.0f</coordinates></Point></Placemark>", i, w.lon, w.lat, w.alt))
+            }
+            sb.append("</Document></kml>")
+            f.writeText(sb.toString())
+            lastMsg = "KML salvo: ${f.absolutePath}"
+        } catch (e: Exception) {
+            lastMsg = "Erro KML: $e"
+        }
+        refreshStatus()
+    }
+
+    private fun droneWifi(): Boolean {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val lp = cm.getLinkProperties(cm.activeNetwork) ?: return false
+            val addr = lp.linkAddresses.any { it.address.hostAddress?.startsWith("192.168.100.") == true }
+            val gw = lp.routes.any { it.gateway?.hostAddress == DroneProtocol.DRONE_IP }
+            return addr || gw
+        } catch (_: Exception) {
+            return false
+        }
+    }
+
+    private fun refreshStatus() {
+        val wifi = if (droneWifi()) "WiFi drone OK" else "WiFi drone: sem conexao"
+        val gps = lastGps?.let { String.format(Locale.US, "Drone %.6f, %.6f", it.first, it.second) }
+            ?: "GPS drone: sem fix"
+        tvStatus.text = "$wifi | $gps\n$lastMsg"
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        surface = holder.surface
+    }
+
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-    override fun surfaceDestroyed(holder: SurfaceHolder) { videoDecoder?.stop() }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surface = null
+        videoDecoder?.stop()
+        videoDecoder = null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        map.onResume()
+        refreshStatus()
+        handler.post(statusTick)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(statusTick)
+        map.onPause()
+        super.onPause()
+    }
 
     override fun onDestroy() {
         super.onDestroy()
-        link.close()
+        videoWanted = false
         videoDecoder?.stop()
+        videoDecoder = null
+        link.close()
     }
 
     private fun readInt32LE(data: ByteArray, off: Int): Int {
         if (off + 4 > data.size) return 0
-        return (data[off].toInt() and 0xFF) or ((data[off+1].toInt() and 0xFF) shl 8) or ((data[off+2].toInt() and 0xFF) shl 16) or ((data[off+3].toInt() and 0xFF) shl 24)
+        return (data[off].toInt() and 0xFF) or
+            ((data[off + 1].toInt() and 0xFF) shl 8) or
+            ((data[off + 2].toInt() and 0xFF) shl 16) or
+            ((data[off + 3].toInt() and 0xFF) shl 24)
     }
 
+    // Pacotes de telemetria: magic 0x58, tipo em data[1], tamanho em data[2],
+    // corpo em data[3..]. Tipo 140 (0x8C) e 157 (0x9D) trazem GPS.
+    // Lat/lon em data[3] e data[7] (int32 LE, x1e7).
     private fun decodeGps(data: ByteArray): Pair<Double, Double>? {
-        if (data.size < 4) return null
-        if (data[0].toInt() and 0xFF != 0x58) return null
+        if (data.size < 11) return null
+        if ((data[0].toInt() and 0xFF) != 0x58) return null
         val type = data[1].toInt() and 0xFF
-        val size = data[2].toInt() and 0xFF
-        // GPS packets: type 140 (0x8C) and 157 (0x9D)
         if (type != 140 && type != 157) return null
-        if (data.size < 3 + size + 1) return null
-        // body starts at data[3]; lat/lon at body[0..7] (AirplaneLat, AirplaneLon) x1e7
-        val lat = readInt32LE(data, 3).toDouble() / 1e7
-        val lon = readInt32LE(data, 7).toDouble() / 1e7
+        val size = data[2].toInt() and 0xFF
+        if (size < 8 || data.size < 3 + size) return null
+        val lat = readInt32LE(data, 3) / 1e7
+        val lon = readInt32LE(data, 7) / 1e7
         if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
-            Logger.log("GPS", "decoded type=$type lat=$lat lon=$lon")
             return Pair(lat, lon)
         }
         return null
     }
 
     private fun updatePoly() {
-        if (polyOverlay != null) map.overlays.remove(polyOverlay)
-        if (polyPoints.size >= 2) {
-            polyOverlay = org.osmdroid.views.overlay.Polygon(map)
-            polyOverlay?.points = ArrayList(polyPoints)
-            polyOverlay?.fillColor = android.graphics.Color.argb(40, 0, 0, 255)
-            polyOverlay?.strokeColor = android.graphics.Color.BLUE
-            map.overlays.add(polyOverlay)
+        polyOverlay?.let { map.overlays.remove(it) }
+        polyOverlay = null
+        if (polyPoints.isNotEmpty()) {
+            val p = Polygon(map)
+            p.points = ArrayList(polyPoints)
+            p.fillPaint.color = Color.argb(40, 0, 0, 255)
+            p.outlinePaint.color = Color.BLUE
+            p.outlinePaint.strokeWidth = 4f
+            map.overlays.add(p)
+            polyOverlay = p
         }
         map.invalidate()
     }
-
-    override fun onResume() { super.onResume(); map.onResume() }
-    override fun onPause() { super.onPause(); map.onPause() }
 }

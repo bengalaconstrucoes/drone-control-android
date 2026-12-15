@@ -1,7 +1,6 @@
 package com.hy.dronecontrol
 
 import android.content.Context
-import android.os.Environment
 import android.util.Log
 import java.io.File
 import java.io.FileWriter
@@ -19,7 +18,6 @@ object Logger {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
             val f = File(dir, "drone-control.log")
             file = f
-            // rotate if too big
             if (f.exists() && f.length() > 5 * 1024 * 1024) {
                 val old = File(dir, "drone-control.log.old")
                 f.renameTo(old)
@@ -44,10 +42,14 @@ object Logger {
         }
     }
 
-    fun hex(tag: String, data: ByteArray) {
+    fun hexString(data: ByteArray): String {
         val sb = StringBuilder()
         for (b in data) sb.append(String.format("%02X ", b.toInt() and 0xFF))
-        log(tag, "hex(${data.size}): $sb")
+        return sb.toString().trim()
+    }
+
+    fun hex(tag: String, data: ByteArray) {
+        log(tag, "hex(${data.size}): ${hexString(data)}")
     }
 
     fun append(msg: String) = log("APP", msg)

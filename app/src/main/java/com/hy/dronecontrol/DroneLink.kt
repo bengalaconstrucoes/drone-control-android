@@ -1,141 +1,178 @@
 package com.hy.dronecontrol
 
-import android.util.Log
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 
 class DroneLink {
-    private val host = DroneProtocol.DRONE_IP
-    private val port = DroneProtocol.UDP_PORT
+    @Volatile var onPacket: ((ByteArray) -> Unit)? = null
+    @Volatile var onProgress: ((Int, Int) -> Unit)? = null
+    @Volatile var onStatus: ((String) -> Unit)? = null
+    @Volatile var isOpen: Boolean = false
+        private set
+
     private var socket: DatagramSocket? = null
-    private var running = false
-    private val thread = Thread {
-        val buf = ByteArray(4096)
-        while (running) {
+    private var recvThread: Thread? = null
+    private val sendLock = Any()
+    private val hexCount = ConcurrentHashMap<Int, Int>()
+
+    @Synchronized
+    fun open() {
+        if (isOpen) return
+        var s: DatagramSocket? = null
+        try {
+            s = DatagramSocket(null)
+            s.reuseAddress = true
+            s.bind(InetSocketAddress(9961))
+        } catch (e: Exception) {
+            Logger.log("UDP", "bind 9961 falhou: $e; usando porta livre")
             try {
-                val pkt = DatagramPacket(buf, buf.size)
-                socket?.receive(pkt)
-                val data = buf.copyOf(pkt.length)
-                Logger.log("UDP", "recv ${data.size} bytes")
-                Logger.hex("UDP", data)
-                onPacket?.invoke(data)
-            } catch (e: Exception) {
-                if (running) {
-                    if (e !is java.net.SocketTimeoutException) Logger.log("UDP", "recv err: $e")
-                }
+                s = DatagramSocket()
+            } catch (e2: Exception) {
+                Logger.log("UDP", "nao foi possivel abrir socket UDP: $e2")
+                onStatus?.invoke("Erro: sem rede")
+                return
             }
         }
-    }
-
-    var onPacket: ((ByteArray) -> Unit)? = null
-    var onProgress: ((Int, Int) -> Unit)? = null
-
-    fun open() {
-        if (socket != null) return
-        try {
-            val s = DatagramSocket(null)
-            s.reuseAddress = true
-            s.bind(java.net.InetSocketAddress(9961))
-            socket = s
-        } catch (e: Exception) {
-            Logger.log("UDP", "bind 9961 err: $e; fallback")
-            socket = DatagramSocket()
+        s.soTimeout = 1000
+        socket = s
+        isOpen = true
+        recvThread = Thread({ receiveLoop(s) }, "udp-rx").apply {
+            isDaemon = true
+            start()
         }
-        socket?.soTimeout = 1000
-        running = true
-        thread.start()
-        // register app UDP with drone (off main thread)
-        Thread {
+        val localPort = s.localPort
+        onStatus?.invoke("Conectado (UDP $localPort)")
+        Thread({
             try {
                 Thread.sleep(200)
-                val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_BIND_APP_UDP)
-                sendRaw(DroneProtocol.frame(body, 0, false))
-                Logger.log("UDP", "bind app sent")
+                if (isOpen) {
+                    sendRaw(DroneProtocol.frame(DroneProtocol.cameraCommand(DroneProtocol.CMD_BIND_APP_UDP)))
+                    Logger.log("UDP", "bind app enviado (porta local $localPort)")
+                }
             } catch (e: Exception) {
                 Logger.log("UDP", "bind app err: $e")
             }
-        }.start()
-    }
-
-    fun close() {
-        running = false
-        socket?.close()
-        socket = null
-    }
-
-    fun sendRaw(data: ByteArray) {
-        if (socket == null) open()
-        val addr = InetAddress.getByName(host)
-        val pkt = DatagramPacket(data, data.size, addr, port)
-        socket?.send(pkt)
-        Logger.log("UDP", "send ${data.size} bytes")
-        Logger.hex("UDP", data)
-    }
-
-    fun sendWaypoints(points: List<Pair<Double, Double>>, altitude: Int, speed: Double, photo: Boolean = true) {
-        val total = points.size
-        for (idx in points.indices) {
-            val p = points[idx]
-            val body = DroneProtocol.waypointBody(p.first, p.second, idx % DroneProtocol.MAX_WAYPOINTS, altitude, speed)
-            sendRaw(DroneProtocol.frame(body, 0, false))
-            Thread.sleep(20)
-            if (photo) {
-                sendPhoto()
-                Thread.sleep(300)
-            }
-            onProgress?.invoke(idx + 1, total)
+        }, "udp-bind").apply {
+            isDaemon = true
+            start()
         }
     }
 
-    fun sendPhoto() {
-        Thread {
-            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE)
-            val pkt = DroneProtocol.frame(body)
-            try {
-                val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
-                sock.getOutputStream().write(pkt)
-                sock.getOutputStream().flush()
-                sock.close()
-                Logger.log("TCP", "photo sent")
-            } catch (e: Exception) {
-                Log.e("DroneLink", "photo err: $e")
-                Logger.log("TCP", "photo err: $e")
-            }
-        }.start()
+    @Synchronized
+    fun close() {
+        if (!isOpen && socket == null) return
+        isOpen = false
+        try {
+            socket?.close()
+        } catch (_: Exception) {
+        }
+        socket = null
+        recvThread = null
+        onStatus?.invoke("Desconectado")
     }
 
-    fun startVideo() {
-        Thread {
-            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_START)
-            val pkt = DroneProtocol.frame(body)
+    private fun receiveLoop(s: DatagramSocket) {
+        val buf = ByteArray(4096)
+        while (isOpen && !s.isClosed) {
             try {
-                val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
-                sock.getOutputStream().write(pkt)
-                sock.getOutputStream().flush()
-                sock.close()
-                Logger.log("TCP", "video start sent")
+                val pkt = DatagramPacket(buf, buf.size)
+                s.receive(pkt)
+                val data = buf.copyOf(pkt.length)
+                logPacket(data)
+                onPacket?.invoke(data)
+            } catch (e: java.net.SocketTimeoutException) {
+                // timeout normal
             } catch (e: Exception) {
-                Log.e("DroneLink", "video start err: $e")
-                Logger.log("TCP", "video start err: $e")
+                if (isOpen) Logger.log("UDP", "recv err: $e")
+                break
             }
-        }.start()
+        }
     }
 
-    fun stopVideo() {
-        Thread {
-            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_STOP)
-            val pkt = DroneProtocol.frame(body)
+    private fun logPacket(data: ByteArray) {
+        val type = if (data.size > 1) data[1].toInt() and 0xFF else -1
+        val n = hexCount.merge(type, 1, Int::plus) ?: 1
+        if (n <= 3) {
+            Logger.log("UDP", "recv ${data.size} bytes type=$type ${Logger.hexString(data)}")
+        } else if (n % 500 == 0) {
+            Logger.log("UDP", "recv type=$type total=$n")
+        }
+    }
+
+    fun sendRaw(data: ByteArray) {
+        synchronized(sendLock) {
+            if (!isOpen || socket == null) open()
+            val s = socket ?: return
             try {
-                val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
+                val pkt = DatagramPacket(
+                    data, data.size,
+                    InetAddress.getByName(DroneProtocol.DRONE_IP), DroneProtocol.UDP_PORT
+                )
+                s.send(pkt)
+                if (data.size > 4 && (data[0].toInt() and 0xFF) == 0x48) {
+                    Logger.log("UDP", "send ${data.size} bytes ${Logger.hexString(data)}")
+                }
+            } catch (e: Exception) {
+                Logger.log("UDP", "send err: $e")
+            }
+        }
+    }
+
+    // Envia waypoints um por vez, com pausa entre eles. Retorna quantos foram enviados.
+    fun sendWaypoints(points: List<MissionPlanner.Waypoint>, delayMs: Long = 20): Int {
+        if (!isOpen) open()
+        val total = points.size
+        var sent = 0
+        for ((idx, p) in points.withIndex()) {
+            if (!isOpen) break
+            val body = DroneProtocol.waypointBody(
+                p.lat, p.lon, idx % DroneProtocol.MAX_WAYPOINTS,
+                p.alt.toInt(), p.speed
+            )
+            sendRaw(DroneProtocol.frame(body, 0, false))
+            sent++
+            onProgress?.invoke(sent, total)
+            if (idx < total - 1) {
+                try {
+                    Thread.sleep(delayMs)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
+        return sent
+    }
+
+    private fun sendCameraCommand(cmd: Int, name: String) {
+        Thread({
+            var sock: Socket? = null
+            try {
+                sock = Socket()
+                sock.connect(InetSocketAddress(DroneProtocol.DRONE_IP, DroneProtocol.TCP_PORT), 3000)
+                sock.soTimeout = 3000
+                val pkt = DroneProtocol.frame(DroneProtocol.cameraCommand(cmd))
                 sock.getOutputStream().write(pkt)
                 sock.getOutputStream().flush()
-                sock.close()
-                Logger.log("TCP", "video stop sent")
+                Logger.log("TCP", "$name enviado")
             } catch (e: Exception) {
-                Log.e("DroneLink", "video stop err: $e")
-                Logger.log("TCP", "video stop err: $e")
+                Logger.log("TCP", "$name err: $e")
+            } finally {
+                try {
+                    sock?.close()
+                } catch (_: Exception) {
+                }
             }
-        }.start()
+        }, "tcp-$cmd").apply {
+            isDaemon = true
+            start()
+        }
     }
+
+    fun sendPhoto() = sendCameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE, "foto")
+    fun startVideo() = sendCameraCommand(DroneProtocol.CMD_VID_RC_START, "video inicio")
+    fun stopVideo() = sendCameraCommand(DroneProtocol.CMD_VID_RC_STOP, "video parada")
 }
