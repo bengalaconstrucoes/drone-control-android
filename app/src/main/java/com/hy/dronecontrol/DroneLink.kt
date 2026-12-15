@@ -37,14 +37,15 @@ class DroneLink {
                 return
             }
         }
-        s.soTimeout = 1000
-        socket = s
+        val ds = s ?: return
+        ds.soTimeout = 1000
+        socket = ds
         isOpen = true
-        recvThread = Thread({ receiveLoop(s) }, "udp-rx").apply {
+        recvThread = Thread({ receiveLoop(ds) }, "udp-rx").apply {
             isDaemon = true
             start()
         }
-        val localPort = s.localPort
+        val localPort = ds.localPort
         onStatus?.invoke("Conectado (UDP $localPort)")
         Thread({
             try {
