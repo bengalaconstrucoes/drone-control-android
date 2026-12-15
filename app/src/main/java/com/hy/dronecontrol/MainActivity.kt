@@ -125,6 +125,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
     override fun surfaceDestroyed(holder: SurfaceHolder) { videoDecoder?.stop() }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        link.close()
+        videoDecoder?.stop()
+    }
+
     private fun updatePoly() {
         if (polyOverlay != null) map.overlays.remove(polyOverlay)
         if (polyPoints.size >= 2) {

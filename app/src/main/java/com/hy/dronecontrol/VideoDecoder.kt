@@ -12,6 +12,7 @@ class VideoDecoder(private val surface: Surface) {
     private val thread = Thread {
         val mimes = listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
         for (mime in mimes) {
+            running = true
             try {
                 val format = MediaFormat.createVideoFormat(mime, 1280, 720)
                 codec = MediaCodec.createDecoderByType(mime)
@@ -20,7 +21,6 @@ class VideoDecoder(private val surface: Surface) {
                 val socket = Socket(DroneProtocol.DRONE_IP, DroneProtocol.TCP_PORT)
                 val input = socket.getInputStream()
                 val buf = ByteArray(65536)
-                running = true
                 var ok = false
                 while (running) {
                     val n = input.read(buf)
