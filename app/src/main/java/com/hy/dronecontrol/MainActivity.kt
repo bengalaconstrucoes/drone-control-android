@@ -19,6 +19,7 @@ import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
@@ -211,8 +212,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         if (destroyed || isDestroyed) return@runOnUiThread
                         if (droneMarker == null) {
                             droneMarker = Marker(map)
-                            droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                            droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                             droneMarker?.title = "Drone"
+                            droneMarker?.icon = resources.getDrawable(android.R.drawable.ic_menu_mylocation, null)
                             map.overlays.add(droneMarker)
                         }
                         droneMarker?.position = GeoPoint(gps.lat, gps.lon)
@@ -382,6 +384,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             applyFlightMode()
         }
 
+        var satellite = false
+        findViewById<Button>(R.id.btnMapToggle).setOnClickListener {
+            satellite = !satellite
+            map.setTileSource(if (satellite) org.osmdroid.tileprovider.tilesource.TileSourceFactory.USGS_SAT else org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
+            lastMsg = if (satellite) "Mapa: satelite" else "Mapa: OSM"
+            refreshStatus()
+        }
+
         findViewById<Button>(R.id.btnRTH).setOnClickListener {
             if (!link.isOpen) {
                 lastMsg = "Toque Conectar antes de acionar RTH"
@@ -417,6 +427,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
             refreshStatus()
         }
+        applyFlightMode()
+
         findViewById<Button>(R.id.btnCenter).setOnClickListener {
             val gps = lastGps
             if (gps != null) {
@@ -750,22 +762,43 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun applyFlightMode() {
-        val mapLp = map.layoutParams as LinearLayout.LayoutParams
-        val vidLp = videoView.layoutParams as LinearLayout.LayoutParams
-        val rows = listOf(R.id.rowInputs, R.id.rowButtons1, R.id.rowButtons2, R.id.rowButtons3)
-        if (flightMode) {
-            vidLp.weight = 4f
-            vidLp.height = 0
-            mapLp.weight = 1f
-            mapLp.height = 0
-            for (id in rows) findViewById<LinearLayout>(id).visibility = android.view.View.GONE
-            lastMsg = "Modo voo: camera grande, mapa pequeno"
+        val density = resources.displayMetrics.density
+        val corner = (150 * density).toInt()
+        val margin = (8 * density).toInt()
+        val videoLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        val mapLp = if (flightMode) {
+            FrameLayout.LayoutParams(corner, corner).apply {
+                gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
+                setMargins(margin, margin, margin, margin)
+            }
         } else {
-            vidLp.weight = 0f
-            vidLp.height = (120 * resources.displayMetrics.density).toInt()
-            mapLp.weight = 1f
-            mapLp.height = 0
-            for (id in rows) findViewById<LinearLayout>(id).visibility = android.view.View.VISIBLE
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        if (flightMode) {
+            videoView.layoutParams = videoLp
+            map.layoutParams = mapLp
+            videoView.visibility = android.view.View.VISIBLE
+            map.visibility = android.view.View.VISIBLE
+            findViewById<LinearLayout>(R.id.topPanel).visibility = android.view.View.GONE
+            findViewById<TextView>(R.id.hud).visibility = android.view.View.VISIBLE
+            lastMsg = "Modo voo: camera cheia, mapa no canto"
+        } else {
+            map.layoutParams = mapLp
+            videoView.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                (120 * density).toInt(),
+                android.view.Gravity.BOTTOM
+            )
+            videoView.visibility = android.view.View.VISIBLE
+            map.visibility = android.view.View.VISIBLE
+            findViewById<LinearLayout>(R.id.topPanel).visibility = android.view.View.VISIBLE
+            findViewById<TextView>(R.id.hud).visibility = android.view.View.GONE
             lastMsg = "Modo planejamento"
         }
         map.requestLayout()
@@ -804,6 +837,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             )
         } else ""
         tvStatus.text = "$wifi | $gps\n$t | $lastMsg$missionLine"
+        findViewById<TextView>(R.id.hud).text = tvStatus.text
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {

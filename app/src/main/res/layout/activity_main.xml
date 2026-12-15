@@ -1,227 +1,250 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="4dp"
-    android:background="#101010">
-
-    <TextView
-        android:id="@+id/status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="DroneControl - toque Conectar"
-        android:textSize="13sp"
-        android:fontFamily="monospace"
-        android:padding="6dp"
-        android:background="#222222"
-        android:textColor="#FFFFFF" />
-
-    <LinearLayout
-        android:id="@+id/rowInputs"
-        android:orientation="horizontal"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <EditText
-            android:id="@+id/edAlt"
-            android:hint="Alt(m)"
-            android:inputType="number"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="wrap_content"
-            android:text="30"
-            android:textSize="12sp" />
-
-        <EditText
-            android:id="@+id/edOverlap"
-            android:hint="Overlap%"
-            android:inputType="number"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="wrap_content"
-            android:text="75"
-            android:textSize="12sp" />
-
-        <EditText
-            android:id="@+id/edSpeed"
-            android:hint="Vel(m/s)"
-            android:inputType="numberDecimal"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="wrap_content"
-            android:text="5"
-            android:textSize="12sp" />
-
-        <Spinner
-            android:id="@+id/spCam"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="wrap_content" />
-    </LinearLayout>
+    android:background="#000000">
 
     <org.osmdroid.views.MapView
         android:id="@+id/map"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_height="match_parent" />
 
     <SurfaceView
         android:id="@+id/video"
         android:layout_width="match_parent"
-        android:layout_height="120dp" />
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 
     <LinearLayout
-        android:id="@+id/rowButtons1"
-        android:orientation="horizontal"
+        android:id="@+id/topPanel"
+        android:orientation="vertical"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="#AA000000"
+        android:padding="6dp">
 
-        <Button
-            android:id="@+id/btnConnect"
-            android:text="Conectar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Toque Conectar"
+            android:textSize="12sp"
+            android:fontFamily="monospace"
+            android:textColor="#FFFFFF" />
 
-        <Button
-            android:id="@+id/btnAuto"
-            android:text="Auto"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+        <LinearLayout
+            android:id="@+id/rowInputs"
+            android:orientation="horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
 
-        <Button
-            android:id="@+id/btnMission"
-            android:text="Missao"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+            <EditText
+                android:id="@+id/edAlt"
+                android:hint="Alt(m)"
+                android:inputType="number"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="30"
+                android:textSize="12sp" />
 
-        <Button
-            android:id="@+id/btnPhoto"
-            android:text="Foto"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+            <EditText
+                android:id="@+id/edOverlap"
+                android:hint="Overlap%"
+                android:inputType="number"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="75"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/edSpeed"
+                android:hint="Vel(m/s)"
+                android:inputType="numberDecimal"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:text="5"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spCam"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/hud"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="8dp"
+        android:background="#AA000000"
+        android:padding="6dp"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        android:fontFamily="monospace"
+        android:visibility="gone" />
 
     <LinearLayout
-        android:id="@+id/rowButtons2"
-        android:orientation="horizontal"
+        android:id="@+id/bottomPanel"
+        android:orientation="vertical"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#AA000000"
+        android:padding="4dp">
 
-        <Button
-            android:id="@+id/btnVidStart"
-            android:text="VidOn"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+        <LinearLayout
+            android:id="@+id/rowButtons1"
+            android:orientation="horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
 
-        <Button
-            android:id="@+id/btnVidStop"
-            android:text="VidOff"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+            <Button
+                android:id="@+id/btnConnect"
+                android:text="Conectar"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
 
-        <Button
-            android:id="@+id/btnClosePoly"
-            android:text="Fechar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+            <Button
+                android:id="@+id/btnAuto"
+                android:text="Auto"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
 
-        <Button
-            android:id="@+id/btnKml"
-            android:text="KML"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
+            <Button
+                android:id="@+id/btnMission"
+                android:text="Missao"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnPhoto"
+                android:text="Foto"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rowButtons2"
+            android:orientation="horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <Button
+                android:id="@+id/btnVidStart"
+                android:text="VidOn"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnVidStop"
+                android:text="VidOff"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnClosePoly"
+                android:text="Fechar"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnKml"
+                android:text="KML"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rowButtons3"
+            android:orientation="horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <Button
+                android:id="@+id/btnUndo"
+                android:text="Desfazer"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnCenter"
+                android:text="Centrar"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnStop"
+                android:text="Parar"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnClear"
+                android:text="Limpar"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/rowButtons4"
+            android:orientation="horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <Button
+                android:id="@+id/btnRTH"
+                android:text="RTH"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnFlightMode"
+                android:text="Modo Voo"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnMapToggle"
+                android:text="Mapa/Sat"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/rowButtons3"
-        android:orientation="horizontal"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <Button
-            android:id="@+id/btnUndo"
-            android:text="Desfazer"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnCenter"
-            android:text="Centrar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnStop"
-            android:text="Parar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnClear"
-            android:text="Limpar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/rowButtons4"
-        android:orientation="horizontal"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <Button
-            android:id="@+id/btnRTH"
-            android:text="RTH"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnFlightMode"
-            android:text="Modo Voo"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_height="46dp"
-            android:padding="0dp"
-            android:textSize="12sp" />
-    </LinearLayout>
-</LinearLayout>
+</FrameLayout>
