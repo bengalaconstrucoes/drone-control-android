@@ -35,6 +35,8 @@
         <Button android:id="@+id/btnAuto" android:text="Auto" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnMission" android:text="Missao" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnPhoto" android:text="Foto" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <Button android:id="@+id/btnVidStart" android:text="VidOn" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <Button android:id="@+id/btnVidStop" android:text="VidOff" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnClosePoly" android:text="Fechar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnKml" android:text="KML" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnStop" android:text="Parar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>

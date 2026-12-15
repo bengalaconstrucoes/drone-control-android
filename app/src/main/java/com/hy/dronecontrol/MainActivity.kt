@@ -117,6 +117,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             link.sendPhoto()
             tvStatus.text = "Foto pedida"
         }
+        findViewById<Button>(R.id.btnVidStart).setOnClickListener {
+            link.startVideo()
+            tvStatus.text = "Video iniciado"
+        }
+        findViewById<Button>(R.id.btnVidStop).setOnClickListener {
+            link.stopVideo()
+            tvStatus.text = "Video parado"
+        }
         findViewById<Button>(R.id.btnClosePoly).setOnClickListener {
             if (polyPoints.size >= 3 && polyPoints.first() != polyPoints.last()) {
                 polyPoints.add(polyPoints.first())
