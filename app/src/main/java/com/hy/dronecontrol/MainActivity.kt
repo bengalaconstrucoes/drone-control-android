@@ -13,6 +13,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         tvStatus = TextView(this)
         tvStatus.text = "DroneControl"
+        link.onPacket = { data ->
+            runOnUiThread { tvStatus.text = "RX ${data.size} bytes: ${data.take(16).joinToString(" ") { "%02x".format(it) }}" }
+        }
         val btnConnect = Button(this)
         btnConnect.text = "Conectar"
         btnConnect.setOnClickListener {

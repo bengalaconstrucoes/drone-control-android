@@ -4,7 +4,6 @@ import android.util.Log
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.util.concurrent.ConcurrentLinkedQueue
 
 class DroneLink {
     private val host = DroneProtocol.DRONE_IP
@@ -17,12 +16,15 @@ class DroneLink {
             try {
                 val pkt = DatagramPacket(buf, buf.size)
                 socket?.receive(pkt)
-                Log.d("DroneLink", "recv ${pkt.length} bytes")
+                val data = buf.copyOf(pkt.length)
+                onPacket?.invoke(data)
             } catch (e: Exception) {
                 if (running) Log.w("DroneLink", "recv err: $e")
             }
         }
     }
+
+    var onPacket: ((ByteArray) -> Unit)? = null
 
     fun open() {
         if (socket != null) return
@@ -58,7 +60,6 @@ class DroneLink {
     fun sendPhoto() {
         val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE)
         val pkt = DroneProtocol.frame(body)
-        // TCP
         try {
             val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
             sock.getOutputStream().write(pkt)
