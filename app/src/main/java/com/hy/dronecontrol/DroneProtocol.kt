@@ -20,7 +20,7 @@ object DroneProtocol {
     const val MAX_WAYPOINT_INDEX = 4095
     const val MIN_WAYPOINT_ALT = 1
     const val MAX_WAYPOINT_ALT = 31
-    const val MAX_WAYPOINT_SPEED = 12.7
+    const val MAX_WAYPOINT_SPEED = 12.0
 
     // Estado da telemetria decodificada dos pacotes do drone.
     data class Telemetry(

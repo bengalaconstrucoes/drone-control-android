@@ -120,9 +120,9 @@ object MissionPlanner {
         hover: Int = 0
     ): Mission {
         require(polygon.size >= 3) { "o contorno precisa de pelo menos 3 pontos" }
-        // Limites do protocolo: altitude em 5 bits (1..31 m) e velocidade em 7 bits (0,1..12,7 m/s).
+        // Limites do protocolo: altitude em 5 bits (1..31 m) e velocidade em 7 bits (0,1..12,0 m/s por seguranca).
         require(altitude in 1.0..31.0) { "altitude fora da faixa do protocolo (1 a 31 m)" }
-        require(speed in 0.1..12.7) { "velocidade fora da faixa do protocolo (0,1 a 12,7 m/s)" }
+        require(speed in 0.1..DroneProtocol.MAX_WAYPOINT_SPEED) { "velocidade fora da faixa do protocolo (0,1 a ${DroneProtocol.MAX_WAYPOINT_SPEED} m/s)" }
         require(overlapFront in 0.0..0.95) { "sobreposicao frontal fora da faixa (0 a 95%)" }
         require(overlapSide in 0.0..0.95) { "sobreposicao lateral fora da faixa (0 a 95%)" }
 
@@ -188,6 +188,9 @@ object MissionPlanner {
         val outWp = mutableListOf<Waypoint>()
         for (w in rawWp) {
             if (outWp.isEmpty() || outWp.last().lat != w.lat || outWp.last().lon != w.lon) outWp.add(w)
+        }
+        require(outWp.size <= DroneProtocol.MAX_WAYPOINTS) {
+            "missao gera ${outWp.size} pontos; limite do protocolo e ${DroneProtocol.MAX_WAYPOINTS}. Reduza a area ou aumente a sobreposicao."
         }
         val timeS = distance / max(0.5, speed) + outWp.size * 0.4
 

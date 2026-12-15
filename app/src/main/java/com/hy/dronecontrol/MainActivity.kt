@@ -268,7 +268,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     localDir = dir,
                     minTimeMs = shot.timeMs,
                     excludeNames = exclude,
-                    timeoutMs = 15000L,
+                    timeoutMs = 30000L,
                     pollMs = 1000L
                 )
                 if (dl != null) {
@@ -362,9 +362,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 refreshStatus()
                 return@setOnClickListener
             }
-            link.sendRTH()
-            lastMsg = "RTH acionado"
-            refreshStatus()
+            AlertDialog.Builder(this)
+                .setTitle("Confirmar RTH")
+                .setMessage("O drone voltara para o ponto de decolagem. Continuar?")
+                .setPositiveButton("RTH") { _, _ ->
+                    link.sendRTH()
+                    lastMsg = "RTH acionado"
+                    refreshStatus()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
         }
         findViewById<Button>(R.id.btnClear).setOnClickListener {
             polyPoints.clear()
