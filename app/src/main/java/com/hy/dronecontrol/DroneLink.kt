@@ -17,9 +17,13 @@ class DroneLink {
                 val pkt = DatagramPacket(buf, buf.size)
                 socket?.receive(pkt)
                 val data = buf.copyOf(pkt.length)
+                Logger.log("UDP", "recv ${data.size} bytes")
+                Logger.hex("UDP", data)
                 onPacket?.invoke(data)
             } catch (e: Exception) {
-                if (running) Log.w("DroneLink", "recv err: $e")
+                if (running) {
+                    if (e !is java.net.SocketTimeoutException) Logger.log("UDP", "recv err: $e")
+                }
             }
         }
     }
@@ -46,6 +50,8 @@ class DroneLink {
         val addr = InetAddress.getByName(host)
         val pkt = DatagramPacket(data, data.size, addr, port)
         socket?.send(pkt)
+        Logger.log("UDP", "send ${data.size} bytes")
+        Logger.hex("UDP", data)
     }
 
     fun sendWaypoints(points: List<Pair<Double, Double>>, altitude: Int, speed: Double, photo: Boolean = true) {

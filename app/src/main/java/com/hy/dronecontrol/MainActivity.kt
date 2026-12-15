@@ -32,6 +32,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var lastMission: List<Pair<Double, Double>> = emptyList()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Logger.init(applicationContext)
+        Logger.log("APP", "onCreate")
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
         setContentView(R.layout.activity_main)
         tvStatus = findViewById(R.id.status)
@@ -60,24 +62,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         map.overlays.add(org.osmdroid.views.overlay.MapEventsOverlay(receiver))
         link.onPacket = { data ->
-            if (data.size >= 8) {
-                try {
-                    val lat = (data[0].toInt() and 0xFF or ((data[1].toInt() and 0xFF) shl 8) or ((data[2].toInt() and 0xFF) shl 16) or ((data[3].toInt() and 0xFF) shl 24)).toDouble() / 1e7
-                    val lon = (data[4].toInt() and 0xFF or ((data[5].toInt() and 0xFF) shl 8) or ((data[6].toInt() and 0xFF) shl 16) or ((data[7].toInt() and 0xFF) shl 24)).toDouble() / 1e7
-                    if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
-                        runOnUiThread {
-                            if (droneMarker == null) {
-                                droneMarker = org.osmdroid.views.overlay.Marker(map)
-                                droneMarker?.setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
-                                droneMarker?.title = "Drone"
-                                map.overlays.add(droneMarker)
-                            }
-                            droneMarker?.position = GeoPoint(lat, lon)
-                            map.invalidate()
-                            tvStatus.text = "Drone: %.6f, %.6f".format(lat, lon)
-                        }
+            Logger.log("GPS", "packet ${data.size} bytes type=${if (data.isNotEmpty()) data[0].toInt() and 0xFF else -1}")
+            val gps = decodeGps(data)
+            if (gps != null) {
+                val (lat, lon) = gps
+                runOnUiThread {
+                    if (droneMarker == null) {
+                        droneMarker = org.osmdroid.views.overlay.Marker(map)
+                        droneMarker?.setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
+                        droneMarker?.title = "Drone"
+                        map.overlays.add(droneMarker)
                     }
-                } catch (e: Exception) { }
+                    droneMarker?.position = GeoPoint(lat, lon)
+                    map.invalidate()
+                    tvStatus.text = "Drone: %.6f, %.6f".format(lat, lon)
+                }
             }
         }
         link.onProgress = { sent, total ->
@@ -176,6 +175,47 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onDestroy()
         link.close()
         videoDecoder?.stop()
+    }
+
+    private fun readInt32LE(data: ByteArray, off: Int): Int {
+        if (off + 4 > data.size) return 0
+        return (data[off].toInt() and 0xFF) or ((data[off+1].toInt() and 0xFF) shl 8) or ((data[off+2].toInt() and 0xFF) shl 16) or ((data[off+3].toInt() and 0xFF) shl 24)
+    }
+
+    private fun decodeGps(data: ByteArray): Pair<Double, Double>? {
+        // Try type 140 / 157 (GPS packets): lat/lon typically at offset 3 or 4 as int32 x1e7
+        if (data.size >= 8) {
+            val type = data[0].toInt() and 0xFF
+            val candidates = mutableListOf<Pair<Int,Int>>()
+            // type 140 (0x8C) and 157 (0x9D) known GPS packets
+            if (type == 140 || type == 157) {
+                // try several offsets
+                for (off in listOf(3, 4, 5, 6, 7, 8)) {
+                    if (off + 8 <= data.size) {
+                        val lat = readInt32LE(data, off).toDouble() / 1e7
+                        val lon = readInt32LE(data, off + 4).toDouble() / 1e7
+                        if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
+                            Logger.log("GPS", "decoded type=$type off=$off lat=$lat lon=$lon")
+                            return Pair(lat, lon)
+                        }
+                        // try lon first
+                        val lat2 = readInt32LE(data, off + 4).toDouble() / 1e7
+                        val lon2 = readInt32LE(data, off).toDouble() / 1e7
+                        if (lat2 in -90.0..90.0 && lon2 in -180.0..180.0 && (lat2 != 0.0 || lon2 != 0.0)) {
+                            Logger.log("GPS", "decoded type=$type off=$off (swapped) lat=$lat2 lon=$lon2")
+                            return Pair(lat2, lon2)
+                        }
+                    }
+                }
+            }
+            // fallback: original heuristic (first 8 bytes)
+            val lat = readInt32LE(data, 0).toDouble() / 1e7
+            val lon = readInt32LE(data, 4).toDouble() / 1e7
+            if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
+                return Pair(lat, lon)
+            }
+        }
+        return null
     }
 
     private fun updatePoly() {
