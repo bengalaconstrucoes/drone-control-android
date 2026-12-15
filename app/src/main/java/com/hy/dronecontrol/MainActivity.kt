@@ -264,7 +264,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                             exif.setAttribute(ExifInterface.TAG_GPS_TRACK_REF, "T")
                         }
                         if (speedHAtShot != null) {
-                            exif.setAttribute(ExifInterface.TAG_GPS_SPEED, "${speedHAtShot}/1")
+                            exif.setAttribute(ExifInterface.TAG_GPS_SPEED, "${(speedHAtShot * 3.6)}/1")
                             exif.setAttribute(ExifInterface.TAG_GPS_SPEED_REF, "K")
                         }
                         val now = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
