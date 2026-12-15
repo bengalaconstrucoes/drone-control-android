@@ -45,14 +45,17 @@ class DroneLink {
         socket?.soTimeout = 1000
         running = true
         thread.start()
-        // register app UDP with drone
-        try {
-            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_BIND_APP_UDP)
-            sendRaw(DroneProtocol.frame(body, 0, false))
-            Logger.log("UDP", "bind app sent")
-        } catch (e: Exception) {
-            Logger.log("UDP", "bind app err: $e")
-        }
+        // register app UDP with drone (off main thread)
+        Thread {
+            try {
+                Thread.sleep(200)
+                val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_BIND_APP_UDP)
+                sendRaw(DroneProtocol.frame(body, 0, false))
+                Logger.log("UDP", "bind app sent")
+            } catch (e: Exception) {
+                Logger.log("UDP", "bind app err: $e")
+            }
+        }.start()
     }
 
     fun close() {
@@ -86,41 +89,53 @@ class DroneLink {
     }
 
     fun sendPhoto() {
-        val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE)
-        val pkt = DroneProtocol.frame(body)
-        try {
-            val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
-            sock.getOutputStream().write(pkt)
-            sock.getOutputStream().flush()
-            sock.close()
-        } catch (e: Exception) {
-            Log.e("DroneLink", "photo err: $e")
-        }
+        Thread {
+            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE)
+            val pkt = DroneProtocol.frame(body)
+            try {
+                val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
+                sock.getOutputStream().write(pkt)
+                sock.getOutputStream().flush()
+                sock.close()
+                Logger.log("TCP", "photo sent")
+            } catch (e: Exception) {
+                Log.e("DroneLink", "photo err: $e")
+                Logger.log("TCP", "photo err: $e")
+            }
+        }.start()
     }
 
     fun startVideo() {
-        val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_START)
-        val pkt = DroneProtocol.frame(body)
-        try {
-            val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
-            sock.getOutputStream().write(pkt)
-            sock.getOutputStream().flush()
-            sock.close()
-        } catch (e: Exception) {
-            Log.e("DroneLink", "video start err: $e")
-        }
+        Thread {
+            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_START)
+            val pkt = DroneProtocol.frame(body)
+            try {
+                val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
+                sock.getOutputStream().write(pkt)
+                sock.getOutputStream().flush()
+                sock.close()
+                Logger.log("TCP", "video start sent")
+            } catch (e: Exception) {
+                Log.e("DroneLink", "video start err: $e")
+                Logger.log("TCP", "video start err: $e")
+            }
+        }.start()
     }
 
     fun stopVideo() {
-        val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_STOP)
-        val pkt = DroneProtocol.frame(body)
-        try {
-            val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
-            sock.getOutputStream().write(pkt)
-            sock.getOutputStream().flush()
-            sock.close()
-        } catch (e: Exception) {
-            Log.e("DroneLink", "video stop err: $e")
-        }
+        Thread {
+            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_STOP)
+            val pkt = DroneProtocol.frame(body)
+            try {
+                val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
+                sock.getOutputStream().write(pkt)
+                sock.getOutputStream().flush()
+                sock.close()
+                Logger.log("TCP", "video stop sent")
+            } catch (e: Exception) {
+                Log.e("DroneLink", "video stop err: $e")
+                Logger.log("TCP", "video stop err: $e")
+            }
+        }.start()
     }
 }
