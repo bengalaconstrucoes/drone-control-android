@@ -71,6 +71,7 @@ class VideoDecoder(private val surface: Surface) {
                 socket = null
             }
         }
+        running = false
     }
 
     private fun decode(mime: String) {
@@ -92,9 +93,14 @@ class VideoDecoder(private val surface: Surface) {
             val idx = c.dequeueInputBuffer(10000)
             if (idx >= 0) {
                 val ib = c.getInputBuffer(idx)
-                ib?.clear()
-                ib?.put(buf, 0, n)
-                c.queueInputBuffer(idx, 0, n, 0, 0)
+                if (ib != null) {
+                    ib.clear()
+                    val len = minOf(n, ib.remaining())
+                    if (len > 0) ib.put(buf, 0, len)
+                    c.queueInputBuffer(idx, 0, len, 0, 0)
+                } else {
+                    c.queueInputBuffer(idx, 0, 0, 0, 0)
+                }
             }
             val info = MediaCodec.BufferInfo()
             var outIdx = c.dequeueOutputBuffer(info, 0)

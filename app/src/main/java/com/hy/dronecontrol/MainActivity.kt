@@ -235,6 +235,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 } catch (_: InterruptedException) {
                 }
                 runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
                     if (videoWanted) {
                         val s = surface
                         if (s != null && videoDecoder == null) {
@@ -306,7 +307,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun generateMission() {
-        generatingMission = true
         val alt = edAlt.text.toString().toDoubleOrNull()
         val ovPct = edOverlap.text.toString().toDoubleOrNull()
         val spd = edSpeed.text.toString().toDoubleOrNull()
@@ -325,6 +325,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             refreshStatus()
             return
         }
+        if (generatingMission) {
+            lastMsg = "Gerando missao..."
+            refreshStatus()
+            return
+        }
+        generatingMission = true
         val cam = when (spCam.selectedItemPosition) {
             1 -> MissionPlanner.CAM_2K
             2 -> MissionPlanner.CAM_4K
@@ -384,8 +390,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             return
         }
         Thread {
+            if (isDestroyed) return@Thread
             val n = link.sendWaypoints(m.waypoints)
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 lastMsg = if (n == m.waypoints.size) "Missao enviada (${n} pts)"
                 else "Envio interrompido ($n/${m.waypoints.size})"
                 refreshStatus()

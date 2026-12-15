@@ -32,6 +32,7 @@ class DroneLink {
         } catch (e: Exception) {
             Logger.log("UDP", "bind 9961 falhou: $e")
             onStatus?.invoke("Erro: bind 9961 falhou")
+            try { s?.close() } catch (_: Exception) { }
             return
         }
         val ds = s ?: return
@@ -132,7 +133,7 @@ class DroneLink {
 
     fun sendRaw(data: ByteArray) {
         synchronized(sendLock) {
-            if (!isOpen || socket == null) open()
+            if (!isOpen || socket == null) return
             val s = socket ?: return
             try {
                 val pkt = DatagramPacket(

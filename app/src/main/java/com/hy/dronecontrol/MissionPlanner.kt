@@ -93,7 +93,7 @@ object MissionPlanner {
         for (i in 0 until n) {
             val (x1, y1) = rotated[i]
             val (x2, y2) = rotated[(i + 1) % n]
-            if ((y1 >= y) != (y2 >= y)) {
+            if ((y1 > y) != (y2 > y)) {
                 xs.add(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
             }
         }
