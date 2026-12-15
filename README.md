@@ -63,6 +63,11 @@ O build e feito via GitHub Actions (`.github/workflows/build.yml`).
 - Sem fix de GPS, o drone envia lat/lon zero e o app mostra "GPS drone: sem fix".
 - A validacao de campo (lat/lon corretos com fotos e log) ainda depende de voo real.
 
+## Aviso importante
+
+- Os resultados variam muito de acordo com o modelo do drone, bateria, ambiente e condicoes de voo. O teste mencionado e: "O radio do S-X1 e bem forte para a categoria (alcancou facilmente 1 km a 1,5 km em testes reais)". Nao ha garantia de alcance, estabilidade ou comportamento igual em outros modelos.
+- Este projeto e experimental e fornecido "como esta". O autor nao se responsabiliza por uso indevido, danos ao equipamento, perda de dados, acidentes ou qualquer problema decorrente do uso do app ou do protocolo.
+
 ## Limitacoes
 
 - Gimbal (PTZ) mecanico: NAO implementado.
