@@ -1,0 +1,71 @@
+package com.hy.dronecontrol
+
+import android.util.Log
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentLinkedQueue
+
+class DroneLink {
+    private val host = DroneProtocol.DRONE_IP
+    private val port = DroneProtocol.UDP_PORT
+    private var socket: DatagramSocket? = null
+    private var running = false
+    private val thread = Thread {
+        val buf = ByteArray(4096)
+        while (running) {
+            try {
+                val pkt = DatagramPacket(buf, buf.size)
+                socket?.receive(pkt)
+                Log.d("DroneLink", "recv ${pkt.length} bytes")
+            } catch (e: Exception) {
+                if (running) Log.w("DroneLink", "recv err: $e")
+            }
+        }
+    }
+
+    fun open() {
+        if (socket != null) return
+        socket = DatagramSocket()
+        socket?.soTimeout = 1000
+        running = true
+        thread.start()
+    }
+
+    fun close() {
+        running = false
+        socket?.close()
+        socket = null
+    }
+
+    fun sendRaw(data: ByteArray) {
+        if (socket == null) open()
+        val addr = InetAddress.getByName(host)
+        val pkt = DatagramPacket(data, data.size, addr, port)
+        socket?.send(pkt)
+    }
+
+    fun sendWaypoints(points: List<Pair<Double, Double>>, altitude: Int, speed: Double) {
+        var idx = 0
+        for (p in points) {
+            val body = DroneProtocol.waypointBody(p.first, p.second, idx, altitude, speed)
+            sendRaw(DroneProtocol.frame(body))
+            idx++
+            Thread.sleep(20)
+        }
+    }
+
+    fun sendPhoto() {
+        val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE)
+        val pkt = DroneProtocol.frame(body)
+        // TCP
+        try {
+            val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
+            sock.getOutputStream().write(pkt)
+            sock.getOutputStream().flush()
+            sock.close()
+        } catch (e: Exception) {
+            Log.e("DroneLink", "photo err: $e")
+        }
+    }
+}
