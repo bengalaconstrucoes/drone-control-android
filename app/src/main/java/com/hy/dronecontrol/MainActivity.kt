@@ -6,16 +6,21 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 
 class MainActivity : AppCompatActivity() {
     private val link = DroneLink()
     private lateinit var tvStatus: TextView
     private lateinit var map: MapView
     private var droneMarker: Marker? = null
+    private val polyPoints = mutableListOf<GeoPoint>()
+    private var polyOverlay: Polygon? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
@@ -27,8 +32,18 @@ class MainActivity : AppCompatActivity() {
         val center = GeoPoint(-8.05, -34.90)
         map.controller.setZoom(15.0)
         map.controller.setCenter(center)
+        // toque para adicionar ponto
+        val receiver = object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+                polyPoints.add(p)
+                updatePoly()
+                tvStatus.text = "Area: ${polyPoints.size} pontos"
+                return true
+            }
+            override fun longPressHelper(p: GeoPoint): Boolean = false
+        }
+        map.overlays.add(MapEventsOverlay(receiver))
         link.onPacket = { data ->
-            // Tenta extrair lat/lon x1e7 de pacotes >= 8 bytes
             if (data.size >= 8) {
                 try {
                     val lat = (data[0].toInt() and 0xFF or ((data[1].toInt() and 0xFF) shl 8) or ((data[2].toInt() and 0xFF) shl 16) or ((data[3].toInt() and 0xFF) shl 24)).toDouble() / 1e7
@@ -48,7 +63,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 } catch (e: Exception) { }
             }
-            runOnUiThread { if (tvStatus.text.startsWith("RX")) tvStatus.text = "RX ${data.size} bytes" }
         }
         findViewById<Button>(R.id.btnConnect).setOnClickListener {
             link.open()
@@ -57,10 +71,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnMission).setOnClickListener {
             Thread {
                 runOnUiThread { tvStatus.text = "Gerando missao..." }
-                val poly = listOf(
-                    Pair(-8.05, -34.90), Pair(-8.05, -34.89),
-                    Pair(-8.06, -34.89), Pair(-8.06, -34.90)
-                )
+                val poly = polyPoints.map { Pair(it.latitude, it.longitude) }
+                if (poly.size < 3) {
+                    runOnUiThread { tvStatus.text = "Desenhe area (>=3 pts)" }
+                    return@Thread
+                }
                 val pts = MissionPlanner.plan(poly, 100.0, MissionPlanner.CAM_1080P, 0.75, 0.70, 5.0)
                 runOnUiThread { tvStatus.text = "Enviando ${pts.size} pontos..." }
                 link.sendWaypoints(pts, 100, 5.0, true)
@@ -71,6 +86,18 @@ class MainActivity : AppCompatActivity() {
             link.sendPhoto()
             tvStatus.text = "Foto pedida"
         }
+    }
+
+    private fun updatePoly() {
+        if (polyOverlay != null) map.overlays.remove(polyOverlay)
+        if (polyPoints.size >= 2) {
+            polyOverlay = Polygon(map)
+            polyOverlay?.points = ArrayList(polyPoints)
+            polyOverlay?.fillColor = Color.argb(40, 0, 0, 255)
+            polyOverlay?.strokeColor = Color.BLUE
+            map.overlays.add(polyOverlay)
+        }
+        map.invalidate()
     }
 
     override fun onResume() { super.onResume(); map.onResume() }
