@@ -15,6 +15,7 @@ import android.os.Looper
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -346,6 +347,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
             link.startVideo()
             videoWanted = true
+            applyFlightMode()
             lastMsg = "Video ligado"
             refreshStatus()
             Thread({
@@ -373,6 +375,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             videoDecoder?.stop()
             videoDecoder = null
             if (link.isOpen) link.stopVideo()
+            applyFlightMode()
             lastMsg = "Video desligado"
             refreshStatus()
         }
@@ -393,7 +396,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             videoDecoder = null
             link.close()
             Logger.stopFlight()
-            lastMsg = "Conexao parada"
+            applyFlightMode()
+            lastMsg = "Desconectado"
             refreshStatus()
         }
         findViewById<Button>(R.id.btnFlightMode).setOnClickListener {
@@ -405,6 +409,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         findViewById<Button>(R.id.btnMapToggle).setOnClickListener {
             satellite = !satellite
             map.setTileSource(if (satellite) googleSat else org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
+            findViewById<Button>(R.id.btnMapToggle).text = if (satellite) "Satelite" else "Mapa"
             lastMsg = if (satellite) "Mapa: satelite" else "Mapa: OSM"
             refreshStatus()
         }
@@ -782,48 +787,77 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val density = resources.displayMetrics.density
         val corner = (150 * density).toInt()
         val margin = (8 * density).toInt()
-        val videoLp = FrameLayout.LayoutParams(
+        val full = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         )
-        val mapLp = if (flightMode) {
-            FrameLayout.LayoutParams(corner, corner).apply {
-                gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
-                setMargins(margin, margin, margin, (180 * density).toInt())
-            }
-        } else {
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
+        val cornerMap = FrameLayout.LayoutParams(corner, corner).apply {
+            gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
+            setMargins(margin, margin, margin, (200 * density).toInt())
         }
-        if (flightMode) {
-            videoView.layoutParams = videoLp
-            map.layoutParams = mapLp
-            videoView.visibility = android.view.View.VISIBLE
-            map.visibility = android.view.View.VISIBLE
+        val bottomVideo = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            (120 * density).toInt(),
+            android.view.Gravity.BOTTOM
+        )
+        // Camera cheia so faz sentido com o video ligado; sem video o mapa
+        // continua em tela cheia para nao deixar area preta.
+        val showCamera = flightMode && videoWanted
+
+        if (showCamera) {
+            videoView.layoutParams = full
+            map.layoutParams = cornerMap
+            videoView.visibility = View.VISIBLE
+            map.visibility = View.VISIBLE
             map.bringToFront()
-            findViewById<LinearLayout>(R.id.topPanel).visibility = android.view.View.GONE
-            findViewById<TextView>(R.id.hud).visibility = android.view.View.VISIBLE
-            findViewById<LinearLayout>(R.id.bottomPanel).bringToFront()
+            findViewById<LinearLayout>(R.id.topPanel).visibility = View.GONE
+            findViewById<TextView>(R.id.hud).visibility = View.VISIBLE
             lastMsg = "Modo voo: camera cheia, mapa no canto"
         } else {
-            map.layoutParams = mapLp
-            videoView.layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                (120 * density).toInt(),
-                android.view.Gravity.BOTTOM
-            )
-            videoView.visibility = android.view.View.VISIBLE
-            map.visibility = android.view.View.VISIBLE
-            findViewById<LinearLayout>(R.id.topPanel).visibility = android.view.View.VISIBLE
-            findViewById<TextView>(R.id.hud).visibility = android.view.View.GONE
-            findViewById<LinearLayout>(R.id.bottomPanel).bringToFront()
-            lastMsg = "Modo planejamento"
+            map.layoutParams = full
+            videoView.layoutParams = bottomVideo
+            videoView.visibility = if (videoWanted) View.VISIBLE else View.GONE
+            map.visibility = View.VISIBLE
+            findViewById<LinearLayout>(R.id.topPanel).visibility = View.VISIBLE
+            findViewById<TextView>(R.id.hud).visibility = View.GONE
+            lastMsg = if (flightMode) "Modo voo: ligue o video para camera cheia"
+            else "Modo planejamento"
+            // O video fica logo acima do painel de botoes, sem ficar escondido.
+            val bottomPanel = findViewById<LinearLayout>(R.id.bottomPanel)
+            bottomPanel.post {
+                if (destroyed || isDestroyed) return@post
+                val lp = videoView.layoutParams as? FrameLayout.LayoutParams ?: return@post
+                lp.bottomMargin = bottomPanel.height
+                videoView.layoutParams = lp
+                videoView.requestLayout()
+            }
         }
+        findViewById<LinearLayout>(R.id.bottomPanel).bringToFront()
         map.requestLayout()
         videoView.requestLayout()
         refreshStatus()
+    }
+
+    /** Habilita/desabilita acoes conforme conexao, area e video. */
+    private fun updateButtons() {
+        val connected = link.isOpen
+        val hasArea = polyPoints.isNotEmpty()
+        val hasEnoughArea = polyPoints.size >= 3
+
+        findViewById<Button>(R.id.btnConnect).apply {
+            isEnabled = !connected
+            text = if (connected) "Conectado" else "Conectar"
+        }
+        findViewById<Button>(R.id.btnMission).isEnabled =
+            hasEnoughArea && !generatingMission && !sendingMission
+        findViewById<Button>(R.id.btnClosePoly).isEnabled = hasEnoughArea && !polyClosed
+        findViewById<Button>(R.id.btnUndo).isEnabled = hasArea
+        findViewById<Button>(R.id.btnClear).isEnabled = hasArea || routeOverlays.isNotEmpty()
+        findViewById<Button>(R.id.btnPhoto).isEnabled = connected
+        findViewById<Button>(R.id.btnRTH).isEnabled = connected
+        findViewById<Button>(R.id.btnVidStart).isEnabled = connected && !videoWanted
+        findViewById<Button>(R.id.btnVidStop).isEnabled = videoWanted
+        findViewById<Button>(R.id.btnStop).isEnabled = connected || videoWanted
     }
 
     private fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -858,6 +892,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         } else ""
         tvStatus.text = "$wifi | $gps\n$t | $lastMsg$missionLine"
         findViewById<TextView>(R.id.hud).text = tvStatus.text
+        updateButtons()
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {

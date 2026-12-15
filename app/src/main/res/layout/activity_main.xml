@@ -13,6 +13,8 @@
         android:id="@+id/video"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="#000000"
+        android:contentDescription="Previa do video do drone"
         android:visibility="gone" />
 
     <LinearLayout
@@ -21,59 +23,71 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="#AA000000"
-        android:padding="6dp">
+        android:background="#E60B0F14"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
 
         <TextView
             android:id="@+id/status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Toque Conectar"
-            android:textSize="12sp"
+            android:background="@drawable/status_bg"
+            android:ellipsize="end"
             android:fontFamily="monospace"
-            android:textColor="#FFFFFF" />
+            android:lineSpacingExtra="2dp"
+            android:maxLines="3"
+            android:padding="6dp"
+            android:text="Toque Conectar"
+            android:textColor="#E6EDF3"
+            android:textSize="11sp" />
 
         <LinearLayout
             android:id="@+id/rowInputs"
             android:orientation="horizontal"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:baselineAligned="false">
 
             <EditText
                 android:id="@+id/edAlt"
-                android:hint="Alt(m)"
-                android:inputType="number"
+                style="@style/DroneInput"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="wrap_content"
-                android:text="30"
-                android:textSize="12sp" />
+                android:hint="Alt(m)"
+                android:inputType="number"
+                android:text="30" />
 
             <EditText
                 android:id="@+id/edOverlap"
-                android:hint="Overlap%"
-                android:inputType="number"
+                style="@style/DroneInput"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="wrap_content"
-                android:text="75"
-                android:textSize="12sp" />
+                android:layout_marginStart="4dp"
+                android:hint="Overlap%"
+                android:inputType="number"
+                android:text="75" />
 
             <EditText
                 android:id="@+id/edSpeed"
-                android:hint="Vel(m/s)"
-                android:inputType="numberDecimal"
+                style="@style/DroneInput"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="wrap_content"
-                android:text="5"
-                android:textSize="12sp" />
+                android:layout_marginStart="4dp"
+                android:hint="Vel(m/s)"
+                android:inputType="numberDecimal"
+                android:text="5" />
 
             <Spinner
                 android:id="@+id/spCam"
+                style="@style/DroneSpinner"
                 android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="wrap_content" />
+                android:layout_weight="1.1"
+                android:layout_marginStart="4dp"
+                android:contentDescription="Camera"
+                android:spinnerMode="dropdown" />
         </LinearLayout>
     </LinearLayout>
 
@@ -83,11 +97,15 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_margin="8dp"
-        android:background="#AA000000"
-        android:padding="6dp"
-        android:textColor="#FFFFFF"
-        android:textSize="12sp"
+        android:background="@drawable/status_bg"
+        android:ellipsize="end"
         android:fontFamily="monospace"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="4"
+        android:maxWidth="320dp"
+        android:padding="6dp"
+        android:textColor="#E6EDF3"
+        android:textSize="11sp"
         android:visibility="gone" />
 
     <LinearLayout
@@ -96,155 +114,152 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#AA000000"
-        android:padding="4dp">
+        android:background="#E60B0F14"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
 
         <LinearLayout
             android:id="@+id/rowButtons1"
             android:orientation="horizontal"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:baselineAligned="false">
 
             <Button
                 android:id="@+id/btnConnect"
-                android:text="Conectar"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:backgroundTint="@color/btn_blue"
+                android:text="Conectar" />
 
             <Button
                 android:id="@+id/btnAuto"
-                android:text="Auto"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="Auto" />
 
             <Button
                 android:id="@+id/btnMission"
-                android:text="Missao"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="Missao" />
 
             <Button
                 android:id="@+id/btnPhoto"
-                android:text="Foto"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:backgroundTint="@color/btn_green"
+                android:text="Foto" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/rowButtons2"
             android:orientation="horizontal"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:baselineAligned="false">
 
             <Button
                 android:id="@+id/btnVidStart"
-                android:text="VidOn"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:backgroundTint="@color/btn_green"
+                android:text="VidOn" />
 
             <Button
                 android:id="@+id/btnVidStop"
-                android:text="VidOff"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="VidOff" />
 
             <Button
                 android:id="@+id/btnClosePoly"
-                android:text="Fechar"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="Fechar" />
 
             <Button
                 android:id="@+id/btnKml"
-                android:text="KML"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="KML" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/rowButtons3"
             android:orientation="horizontal"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:baselineAligned="false">
 
             <Button
                 android:id="@+id/btnUndo"
-                android:text="Desfazer"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="Desfazer" />
 
             <Button
                 android:id="@+id/btnCenter"
-                android:text="Centrar"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="Centrar" />
 
             <Button
                 android:id="@+id/btnStop"
-                android:text="Parar"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:backgroundTint="@color/btn_red"
+                android:text="Desconectar" />
 
             <Button
                 android:id="@+id/btnClear"
-                android:text="Limpar"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="Limpar" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/rowButtons4"
             android:orientation="horizontal"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:baselineAligned="false">
 
             <Button
                 android:id="@+id/btnRTH"
-                android:text="RTH"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:backgroundTint="@color/btn_red"
+                android:text="RTH" />
 
             <Button
                 android:id="@+id/btnFlightMode"
-                android:text="Modo Voo"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:text="Modo Voo" />
 
             <Button
                 android:id="@+id/btnMapToggle"
-                android:text="Mapa/Sat"
+                style="@style/DroneButton"
                 android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="40dp"
-                android:textSize="11sp" />
+                android:layout_weight="1.4"
+                android:text="Mapa/Sat" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

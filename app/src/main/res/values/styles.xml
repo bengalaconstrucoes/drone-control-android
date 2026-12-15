@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema escuro sem ActionBar: mais espaco para o mapa e melhor
+         contraste dos campos/botoes sobre o fundo escuro do app. -->
+    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#0B0F14</item>
+        <item name="android:statusBarColor">#0B0F14</item>
+        <item name="android:navigationBarColor">#0B0F14</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorAccent">#3B82F6</item>
+    </style>
+
+    <style name="DroneButton" parent="Widget.AppCompat.Button">
+        <item name="android:layout_height">46dp</item>
+        <item name="android:layout_marginStart">2dp</item>
+        <item name="android:layout_marginEnd">2dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:paddingStart">2dp</item>
+        <item name="android:paddingEnd">2dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">#F1F5F9</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:backgroundTint">@color/btn_neutral</item>
+    </style>
+
+    <style name="DroneInput">
+        <item name="android:layout_height">46dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">6dp</item>
+        <item name="android:paddingEnd">6dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">#E6EDF3</item>
+        <item name="android:textColorHint">#8B98A5</item>
+        <item name="android:background">@drawable/input_bg</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:imeOptions">actionDone</item>
+        <item name="android:selectAllOnFocus">true</item>
+    </style>
+
+    <!-- Spinner nao e TextView: usa estilo proprio para nao herdar
+         atributos de texto. -->
+    <style name="DroneSpinner">
+        <item name="android:layout_height">46dp</item>
+        <item name="android:paddingStart">6dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:backgroundTint">#4A5B6D</item>
+        <item name="android:popupBackground">#1B2530</item>
+    </style>
+</resources>
