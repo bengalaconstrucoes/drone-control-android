@@ -14,9 +14,9 @@ class DroneLink {
     @Volatile var isOpen: Boolean = false
         private set
 
-    private var socket: DatagramSocket? = null
-    private var recvThread: Thread? = null
-    private var watchdogThread: Thread? = null
+    @Volatile private var socket: DatagramSocket? = null
+    @Volatile private var recvThread: Thread? = null
+    @Volatile private var watchdogThread: Thread? = null
     @Volatile private var lastPacketMs = 0L
     private val sendLock = Any()
     private val hexCount = ConcurrentHashMap<Int, Int>()

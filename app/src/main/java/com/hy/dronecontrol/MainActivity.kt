@@ -39,8 +39,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var edSpeed: EditText
     private lateinit var spCam: Spinner
 
+    @Volatile
     private var videoDecoder: VideoDecoder? = null
+    @Volatile
     private var videoWanted = false
+    @Volatile
     private var surface: Surface? = null
 
     private var droneMarker: Marker? = null
@@ -336,7 +339,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             2 -> MissionPlanner.CAM_4K
             else -> MissionPlanner.CAM_1080P
         }
-        val poly = polyPoints.map { Pair(it.latitude, it.longitude) }
+        val polySnapshot = ArrayList(polyPoints)
+        val poly = polySnapshot.map { Pair(it.latitude, it.longitude) }
         lastMsg = "Gerando missao..."
         refreshStatus()
         Thread {
