@@ -233,6 +233,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             link.sendPhoto()
             val gpsAtShot = lastGps
             val altAtShot = telemetry.altM
+            val yawAtShot = telemetry.yawDeg
+            val speedHAtShot = telemetry.speedH
+            val voltAtShot = telemetry.voltage
+            val satAtShot = telemetry.satellites
+            val distAtShot = telemetry.distanceM
             lastMsg = "Foto pedida"
             refreshStatus()
             Thread {
@@ -254,6 +259,24 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                             exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, "${altAtShot}/1")
                             exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, if (altAtShot >= 0) "0" else "1")
                         }
+                        if (yawAtShot != null) {
+                            exif.setAttribute(ExifInterface.TAG_GPS_TRACK, "${yawAtShot}/1")
+                            exif.setAttribute(ExifInterface.TAG_GPS_TRACK_REF, "T")
+                        }
+                        if (speedHAtShot != null) {
+                            exif.setAttribute(ExifInterface.TAG_GPS_SPEED, "${speedHAtShot}/1")
+                            exif.setAttribute(ExifInterface.TAG_GPS_SPEED_REF, "K")
+                        }
+                        val now = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                        exif.setAttribute(ExifInterface.TAG_DATETIME, now)
+                        exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, now)
+                        val desc = buildString {
+                            append("Drone HfunPro")
+                            if (voltAtShot != null) append(" | V=${String.format(java.util.Locale.US, "%.1f", voltAtShot)}")
+                            if (satAtShot != null) append(" | sat=$satAtShot")
+                            if (distAtShot != null) append(" | dist=${distAtShot}m")
+                        }
+                        exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, desc)
                         exif.saveAttributes()
                     } catch (e: Exception) {
                         Logger.log("PHOTO", "geotag err: $e")
