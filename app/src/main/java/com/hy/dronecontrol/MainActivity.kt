@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import org.osmdroid.config.Configuration
@@ -16,6 +17,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var tvStatus: TextView
     private lateinit var map: MapView
     private lateinit var videoView: SurfaceView
+    private lateinit var edAlt: EditText
+    private lateinit var edOverlap: EditText
+    private lateinit var edSpeed: EditText
     private var videoDecoder: VideoDecoder? = null
     private var droneMarker: org.osmdroid.views.overlay.Marker? = null
     private val polyPoints = mutableListOf<GeoPoint>()
@@ -27,6 +31,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         tvStatus = findViewById(R.id.status)
         map = findViewById(R.id.map)
         videoView = findViewById(R.id.video)
+        edAlt = findViewById(R.id.edAlt)
+        edOverlap = findViewById(R.id.edOverlap)
+        edSpeed = findViewById(R.id.edSpeed)
         videoView.holder.addCallback(this)
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
@@ -68,6 +75,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             link.open()
             tvStatus.text = "Conectado (UDP)"
         }
+        findViewById<Button>(R.id.btnAuto).setOnClickListener {
+            edAlt.setText("100")
+            edOverlap.setText("75")
+            edSpeed.setText("5")
+            tvStatus.text = "Auto: 100m, 75%, 5m/s"
+        }
         findViewById<Button>(R.id.btnMission).setOnClickListener {
             Thread {
                 runOnUiThread { tvStatus.text = "Gerando missao..." }
@@ -76,9 +89,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     runOnUiThread { tvStatus.text = "Desenhe area (>=3 pts)" }
                     return@Thread
                 }
-                val pts = MissionPlanner.plan(poly, 100.0, MissionPlanner.CAM_1080P, 0.75, 0.70, 5.0)
+                val alt = edAlt.text.toString().toDoubleOrNull() ?: 100.0
+                val ov = (edOverlap.text.toString().toDoubleOrNull() ?: 75.0) / 100.0
+                val spd = edSpeed.text.toString().toDoubleOrNull() ?: 5.0
+                val pts = MissionPlanner.plan(poly, alt, MissionPlanner.CAM_1080P, ov, 0.70, spd)
                 runOnUiThread { tvStatus.text = "Enviando ${pts.size} pontos..." }
-                link.sendWaypoints(pts, 100, 5.0, true)
+                link.sendWaypoints(pts, alt.toInt(), spd, true)
                 runOnUiThread { tvStatus.text = "Missao enviada (${pts.size} pts)" }
             }.start()
         }

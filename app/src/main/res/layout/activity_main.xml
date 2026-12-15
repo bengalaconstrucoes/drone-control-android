@@ -8,6 +8,14 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="DroneControl" />
+    <LinearLayout
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <EditText android:id="@+id/edAlt" android:hint="Alt(m)" android:inputType="number" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="100"/>
+        <EditText android:id="@+id/edOverlap" android:hint="Overlap%" android:inputType="number" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="75"/>
+        <EditText android:id="@+id/edSpeed" android:hint="Vel(m/s)" android:inputType="numberDecimal" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="5"/>
+    </LinearLayout>
     <SurfaceView
         android:id="@+id/video"
         android:layout_width="match_parent"
@@ -23,6 +31,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
         <Button android:id="@+id/btnConnect" android:text="Conectar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <Button android:id="@+id/btnAuto" android:text="Auto" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnMission" android:text="Missao" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnPhoto" android:text="Foto" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnClosePoly" android:text="Fechar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
