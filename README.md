@@ -36,7 +36,7 @@ O build e feito via GitHub Actions. O APK fica nos artifacts do workflow `build.
 ## Limitacoes
 
 - Video feed (MediaCodec + H.264) implementado mas nao testado em dispositivo real.
-- Gimbal (PTZ) mecanico: nao aplicavel. A camera do drone e fixa apontando para baixo; PTZ_V existe no FlySendInfo mas sua serializacao requer JNI e nao e necessaria para fotogrametria.
+- Gimbal (PTZ) mecanico: NAO implementado. A serializacao do FlySendInfo (17 bytes, bit-packing) e feita via JNI (getFlySendDataA9) e ainda nao foi replicada. O app original controla o gimbal via FlySendInfo.PTZ_V. Para implementar, e preciso replicar a serializacao ou capturar pacotes reais. O logging de pacotes UDP (hex dump) esta ativo para ajudar nessa engenharia reversa.
 - Telemetria GPS no mapa: tenta decodificar pacotes UDP tipo 140 (0x8C) e 157 (0x9D) testando varios offsets; fallback para os primeiros 8 bytes. Hex dump de cada pacote e salvo em log para analise.
 - Logging: app salva log em getExternalFilesDir/drone-control.log (pacotes UDP hex, eventos, GPS). Util para debug em campo.
 - App nao testado em dispositivo real.
