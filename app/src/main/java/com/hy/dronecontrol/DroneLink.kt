@@ -47,13 +47,17 @@ class DroneLink {
         socket?.send(pkt)
     }
 
-    fun sendWaypoints(points: List<Pair<Double, Double>>, altitude: Int, speed: Double) {
+    fun sendWaypoints(points: List<Pair<Double, Double>>, altitude: Int, speed: Double, photo: Boolean = true) {
         var idx = 0
         for (p in points) {
             val body = DroneProtocol.waypointBody(p.first, p.second, idx, altitude, speed)
             sendRaw(DroneProtocol.frame(body))
             idx++
             Thread.sleep(20)
+            if (photo) {
+                sendPhoto()
+                Thread.sleep(500)
+            }
         }
     }
 
