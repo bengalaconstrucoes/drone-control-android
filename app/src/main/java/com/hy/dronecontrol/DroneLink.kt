@@ -16,6 +16,8 @@ class DroneLink {
     @Volatile var onStatus: ((String) -> Unit)? = null
     @Volatile var isOpen: Boolean = false
         private set
+    @Volatile var hasTelemetry: Boolean = false
+        private set
 
     @Volatile private var socket: DatagramSocket? = null
     @Volatile private var recvThread: Thread? = null
@@ -57,6 +59,7 @@ class DroneLink {
         val ds = s ?: return
         ds.soTimeout = 1000
         socket = ds
+        hasTelemetry = false
         isOpen = true
         lastPacketMs = 0L
         recvThread = Thread({ receiveLoop(ds) }, "udp-rx").apply {
@@ -77,7 +80,7 @@ class DroneLink {
             start()
         }
         val localPort = ds.localPort
-        onStatus?.invoke("Conectado (UDP $localPort)")
+        onStatus?.invoke("UDP aberto (porta $localPort), aguardando drone")
         Thread({
             try {
                 Thread.sleep(200)
@@ -98,6 +101,7 @@ class DroneLink {
     fun close() {
         if (!isOpen && socket == null) return
         isOpen = false
+        hasTelemetry = false
         try {
             socket?.close()
         } catch (_: Exception) {
@@ -132,6 +136,9 @@ class DroneLink {
                 s.receive(pkt)
                 val data = buf.copyOf(pkt.length)
                 lastPacketMs = System.currentTimeMillis()
+                val wasConnected = hasTelemetry
+                hasTelemetry = true
+                if (!wasConnected) onStatus?.invoke("Drone conectado")
                 logPacket(data)
                 onPacket?.invoke(data)
             } catch (e: java.net.SocketTimeoutException) {

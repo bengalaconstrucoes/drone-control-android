@@ -261,11 +261,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         findViewById<Button>(R.id.btnConnect).setOnClickListener {
-            if (link.isOpen) {
+            if (link.hasTelemetry) {
                 lastMsg = "Ja conectado"
+            } else if (link.isOpen) {
+                lastMsg = "Aguardando drone..."
             } else {
                 link.open()
-                if (link.isOpen) Logger.startFlight()
+                if (link.isOpen) {
+                    Logger.startFlight()
+                    lastMsg = "UDP aberto, aguardando drone"
+                }
             }
             refreshStatus()
         }
@@ -840,13 +845,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     /** Habilita/desabilita acoes conforme conexao, area e video. */
     private fun updateButtons() {
-        val connected = link.isOpen
+        val connected = link.isOpen && link.hasTelemetry
         val hasArea = polyPoints.isNotEmpty()
         val hasEnoughArea = polyPoints.size >= 3
 
         findViewById<Button>(R.id.btnConnect).apply {
             isEnabled = !connected
-            text = if (connected) "Conectado" else "Conectar"
+            text = if (connected) "Conectado" else if (link.isOpen) "Conectando..." else "Conectar"
         }
         findViewById<Button>(R.id.btnMission).isEnabled =
             hasEnoughArea && !generatingMission && !sendingMission
