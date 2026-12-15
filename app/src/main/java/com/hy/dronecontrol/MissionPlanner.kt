@@ -37,13 +37,15 @@ object MissionPlanner {
 
     data class Mission(
         val waypoints: List<Waypoint>,
+        val photoPoints: List<Pair<Double, Double>>,
         val lines: List<Line>,
         val photos: Int,
         val distance: Double,
         val timeS: Double,
         val gsdCm: Double,
         val lineGap: Double,
-        val shotGap: Double
+        val shotGap: Double,
+        val photoIntervalS: Double
     )
 
     fun groundSize(altitude: Double, cam: Camera): Pair<Double, Double> {
@@ -181,28 +183,37 @@ object MissionPlanner {
             val lb = unproject(b)
             Line(la.first, la.second, lb.first, lb.second)
         }
-        val rawWp = waypoints.map { p ->
+        // Pontos de foto: grade completa (um por foto).
+        val photoPts = waypoints.map { p ->
             val ll = unproject(p)
-            Waypoint(round8(ll.first), round8(ll.second), altitude, speed, true)
+            Pair(round8(ll.first), round8(ll.second))
+        }.distinct()
+        // Waypoints de navegacao: apenas as quinas (extremos das linhas),
+        // para economizar os 31 pontos do protocolo.
+        val navPts = mutableListOf<Pair<Double, Double>>()
+        for (l in outLines) {
+            val s = Pair(l.lat1, l.lon1)
+            val e = Pair(l.lat2, l.lon2)
+            if (navPts.isEmpty() || navPts.last() != s) navPts.add(s)
+            if (navPts.last() != e) navPts.add(e)
         }
-        val outWp = mutableListOf<Waypoint>()
-        for (w in rawWp) {
-            if (outWp.isEmpty() || outWp.last().lat != w.lat || outWp.last().lon != w.lon) outWp.add(w)
+        require(navPts.isNotEmpty()) { "a area e menor que uma faixa de voo" }
+        val outNav = navPts.map { (la, lo) ->
+            Waypoint(la, lo, altitude, speed, true)
         }
-        require(outWp.size <= DroneProtocol.MAX_WAYPOINTS) {
-            "missao gera ${outWp.size} pontos; limite do protocolo e ${DroneProtocol.MAX_WAYPOINTS}. Reduza a area ou aumente a sobreposicao."
-        }
-        val timeS = distance / max(0.5, speed) + outWp.size * 0.4
+        val timeS = distance / max(0.5, speed) + photoPts.size * 0.4
 
         return Mission(
-            waypoints = outWp,
+            waypoints = outNav,
+            photoPoints = photoPts,
             lines = outLines,
-            photos = outWp.size,
+            photos = photoPts.size,
             distance = distance,
             timeS = timeS,
             gsdCm = gsdCm(altitude, camera),
             lineGap = gap,
-            shotGap = shot
+            shotGap = shot,
+            photoIntervalS = shot / max(0.5, speed)
         )
     }
 }

@@ -1,7 +1,10 @@
 package com.hy.dronecontrol
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Point
 import android.os.Environment
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
@@ -27,6 +30,7 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import java.text.SimpleDateFormat
@@ -57,6 +61,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var polyOverlay: Polygon? = null
     private var polyClosed = false
     private val routeOverlays = mutableListOf<Polyline>()
+    private var photoPointsOverlay: Overlay? = null
     private var lastMission: MissionPlanner.Mission? = null
     @Volatile
     private var lastMsg = "Toque Conectar"
@@ -537,13 +542,31 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             map.overlays.add(route)
             routeOverlays.add(route)
         }
+        val photoPts = m.photoPoints.map { GeoPoint(it.first, it.second) }
+        val overlay = object : Overlay() {
+            private val paint = Paint().apply {
+                color = Color.RED
+                style = Paint.Style.FILL
+                isAntiAlias = true
+            }
+            override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
+                if (shadow) return
+                val pt = Point()
+                for (gp in photoPts) {
+                    mapView.projection.toPixels(gp, pt)
+                    canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 5f, paint)
+                }
+            }
+        }
+        map.overlays.add(overlay)
+        photoPointsOverlay = overlay
         val all = polyPoints + m.waypoints.map { GeoPoint(it.lat, it.lon) }
         zoomToPoints(all)
         map.invalidate()
 
         val summary = String.format(
-            Locale.US, "%d fotos, %.0f m, ~%.0f min, GSD %.1f cm",
-            m.photos, m.distance, m.timeS / 60.0, m.gsdCm
+            Locale.US, "%d fotos, %.0f m, ~%.0f min, GSD %.1f cm, foto a cada %.1f s",
+            m.photos, m.distance, m.timeS / 60.0, m.gsdCm, m.photoIntervalS
         )
         lastMsg = "Missao: $summary"
         refreshStatus()
@@ -554,7 +577,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val altText = String.format(Locale.US, "%.0f", m.waypoints.firstOrNull()?.alt ?: 0.0)
         AlertDialog.Builder(this)
             .setTitle("Enviar missao?")
-            .setMessage("$summary\n\nAltura: $altText m\nPontos: ${m.waypoints.size}$batchNote\n\nEnviar para o drone agora?")
+            .setMessage("$summary\n\nAltura: $altText m\nPontos de voo: ${m.waypoints.size}\nPontos de foto: ${m.photoPoints.size}$batchNote\n\nEnviar para o drone agora?")
             .setPositiveButton("Enviar") { _, _ -> sendMission(m) }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -598,6 +621,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun clearRoute() {
         for (r in routeOverlays) map.overlays.remove(r)
         routeOverlays.clear()
+        photoPointsOverlay?.let { map.overlays.remove(it) }
+        photoPointsOverlay = null
         lastMission = null
         map.invalidate()
     }
