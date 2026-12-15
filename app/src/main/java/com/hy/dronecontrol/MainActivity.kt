@@ -135,6 +135,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         Logger.init(applicationContext)
         Logger.log("APP", "onCreate")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        supportActionBar?.hide()
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
         setContentView(R.layout.activity_main)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
@@ -785,8 +786,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             map.layoutParams = mapLp
             videoView.visibility = android.view.View.VISIBLE
             map.visibility = android.view.View.VISIBLE
+            map.bringToFront()
             findViewById<LinearLayout>(R.id.topPanel).visibility = android.view.View.GONE
             findViewById<TextView>(R.id.hud).visibility = android.view.View.VISIBLE
+            findViewById<LinearLayout>(R.id.bottomPanel).bringToFront()
             lastMsg = "Modo voo: camera cheia, mapa no canto"
         } else {
             map.layoutParams = mapLp
@@ -799,6 +802,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             map.visibility = android.view.View.VISIBLE
             findViewById<LinearLayout>(R.id.topPanel).visibility = android.view.View.VISIBLE
             findViewById<TextView>(R.id.hud).visibility = android.view.View.GONE
+            findViewById<LinearLayout>(R.id.bottomPanel).bringToFront()
             lastMsg = "Modo planejamento"
         }
         map.requestLayout()
