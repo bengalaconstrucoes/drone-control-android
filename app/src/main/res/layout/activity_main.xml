@@ -15,6 +15,7 @@
         <EditText android:id="@+id/edAlt" android:hint="Alt(m)" android:inputType="number" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="100"/>
         <EditText android:id="@+id/edOverlap" android:hint="Overlap%" android:inputType="number" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="75"/>
         <EditText android:id="@+id/edSpeed" android:hint="Vel(m/s)" android:inputType="numberDecimal" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="5"/>
+        <Spinner android:id="@+id/spCam" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
     </LinearLayout>
     <SurfaceView
         android:id="@+id/video"

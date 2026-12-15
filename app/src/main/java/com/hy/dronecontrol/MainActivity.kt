@@ -3,8 +3,10 @@ package com.hy.dronecontrol
 import android.os.Bundle
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import org.osmdroid.config.Configuration
@@ -20,6 +22,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var edAlt: EditText
     private lateinit var edOverlap: EditText
     private lateinit var edSpeed: EditText
+    private lateinit var spCam: Spinner
     private var videoDecoder: VideoDecoder? = null
     private var droneMarker: org.osmdroid.views.overlay.Marker? = null
     private val polyPoints = mutableListOf<GeoPoint>()
@@ -34,6 +37,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         edAlt = findViewById(R.id.edAlt)
         edOverlap = findViewById(R.id.edOverlap)
         edSpeed = findViewById(R.id.edSpeed)
+        spCam = findViewById(R.id.spCam)
+        val cams = arrayOf("1080p", "2K", "4K")
+        spCam.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, cams)
         videoView.holder.addCallback(this)
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
@@ -79,7 +85,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             edAlt.setText("100")
             edOverlap.setText("75")
             edSpeed.setText("5")
-            tvStatus.text = "Auto: 100m, 75%, 5m/s"
+            spCam.setSelection(0)
+            tvStatus.text = "Auto: 100m, 75%, 5m/s, 1080p"
         }
         findViewById<Button>(R.id.btnMission).setOnClickListener {
             Thread {
@@ -92,7 +99,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 val alt = edAlt.text.toString().toDoubleOrNull() ?: 100.0
                 val ov = (edOverlap.text.toString().toDoubleOrNull() ?: 75.0) / 100.0
                 val spd = edSpeed.text.toString().toDoubleOrNull() ?: 5.0
-                val pts = MissionPlanner.plan(poly, alt, MissionPlanner.CAM_1080P, ov, 0.70, spd)
+                val cam = when (spCam.selectedItemPosition) { 1 -> MissionPlanner.CAM_2K; 2 -> MissionPlanner.CAM_4K; else -> MissionPlanner.CAM_1080P }
+                val pts = MissionPlanner.plan(poly, alt, cam, ov, 0.70, spd)
                 runOnUiThread { tvStatus.text = "Enviando ${pts.size} pontos..." }
                 link.sendWaypoints(pts, alt.toInt(), spd, true)
                 runOnUiThread { tvStatus.text = "Missao enviada (${pts.size} pts)" }
