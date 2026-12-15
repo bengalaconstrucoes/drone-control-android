@@ -189,11 +189,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             generateMission()
         }
         findViewById<Button>(R.id.btnPhoto).setOnClickListener {
+            if (!link.isOpen) {
+                lastMsg = "Toque Conectar antes de pedir foto"
+                refreshStatus()
+                return@setOnClickListener
+            }
             link.sendPhoto()
             lastMsg = "Foto pedida"
             refreshStatus()
         }
         findViewById<Button>(R.id.btnVidStart).setOnClickListener {
+            if (!link.isOpen) {
+                lastMsg = "Toque Conectar antes de ligar o video"
+                refreshStatus()
+                return@setOnClickListener
+            }
             link.startVideo()
             videoWanted = true
             lastMsg = "Video ligado"
