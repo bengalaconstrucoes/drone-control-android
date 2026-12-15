@@ -16,6 +16,8 @@ class DroneLink {
 
     private var socket: DatagramSocket? = null
     private var recvThread: Thread? = null
+    private var watchdogThread: Thread? = null
+    @Volatile private var lastPacketMs = 0L
     private val sendLock = Any()
     private val hexCount = ConcurrentHashMap<Int, Int>()
 
@@ -28,20 +30,29 @@ class DroneLink {
             s.reuseAddress = true
             s.bind(InetSocketAddress(9961))
         } catch (e: Exception) {
-            Logger.log("UDP", "bind 9961 falhou: $e; usando porta livre")
-            try {
-                s = DatagramSocket()
-            } catch (e2: Exception) {
-                Logger.log("UDP", "nao foi possivel abrir socket UDP: $e2")
-                onStatus?.invoke("Erro: sem rede")
-                return
-            }
+            Logger.log("UDP", "bind 9961 falhou: $e")
+            onStatus?.invoke("Erro: bind 9961 falhou")
+            return
         }
         val ds = s ?: return
         ds.soTimeout = 1000
         socket = ds
         isOpen = true
+        lastPacketMs = 0L
         recvThread = Thread({ receiveLoop(ds) }, "udp-rx").apply {
+            isDaemon = true
+            start()
+        }
+        watchdogThread = Thread({
+            while (isOpen) {
+                try { Thread.sleep(5000) } catch (_: InterruptedException) { break }
+                if (!isOpen) break
+                val lp = lastPacketMs
+                if (lp > 0 && System.currentTimeMillis() - lp > 12000) {
+                    onStatus?.invoke("Sem sinal do drone")
+                }
+            }
+        }, "udp-watchdog").apply {
             isDaemon = true
             start()
         }
@@ -77,6 +88,12 @@ class DroneLink {
         } catch (_: InterruptedException) {
         }
         recvThread = null
+        try {
+            watchdogThread?.join(1000)
+        } catch (_: InterruptedException) {
+        }
+        watchdogThread = null
+        lastPacketMs = 0L
         onStatus?.invoke("Desconectado")
     }
 
@@ -87,6 +104,7 @@ class DroneLink {
                 val pkt = DatagramPacket(buf, buf.size)
                 s.receive(pkt)
                 val data = buf.copyOf(pkt.length)
+                lastPacketMs = System.currentTimeMillis()
                 logPacket(data)
                 onPacket?.invoke(data)
             } catch (e: java.net.SocketTimeoutException) {
@@ -95,6 +113,10 @@ class DroneLink {
                 if (isOpen) Logger.log("UDP", "recv err: $e")
                 break
             }
+        }
+        if (isOpen) {
+            isOpen = false
+            onStatus?.invoke("Desconectado")
         }
     }
 
@@ -139,6 +161,7 @@ class DroneLink {
                 p.alt.toInt(), p.speed
             )
             sendRaw(DroneProtocol.frame(body, 0, false))
+            if (!isOpen) break
             sent++
             onProgress?.invoke(sent, total)
             if (idx < total - 1) {

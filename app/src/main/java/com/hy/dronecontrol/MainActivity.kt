@@ -50,10 +50,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val routeOverlays = mutableListOf<Polyline>()
     private var lastMission: MissionPlanner.Mission? = null
     @Volatile
+    private var lastMsg = "Toque Conectar"
+    @Volatile
+    private var destroyed = false
+    private var generatingMission = false
+    @Volatile
     private var lastGps: Pair<Double, Double>? = null
     @Volatile
     private var lastGpsMs = 0L
-    private var lastMsg = "Toque Conectar"
     private val telemetry = DroneProtocol.Telemetry()
 
     private data class Snapshot(
@@ -80,6 +84,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
         setContentView(R.layout.activity_main)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            val perms = arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            if (perms.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                requestPermissions(perms, 1001)
+            }
+        }
 
         tvStatus = findViewById(R.id.status)
         map = findViewById(R.id.map)
@@ -118,7 +128,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         map.overlays.add(MapEventsOverlay(receiver))
 
-        link.onPacket = { data ->
+        link.onPacket = packet@ { data ->
+            if (destroyed) return@packet
             val gps = synchronized(telemetry) {
                 val updated = DroneProtocol.applyPacket(data, telemetry)
                 val lat = telemetry.lat
@@ -137,6 +148,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     lastGpsMs = now
                     Logger.flight(gps.lat, gps.lon, gps.alt, gps.yaw, gps.volt, gps.sat)
                     runOnUiThread {
+                        if (isDestroyed) return@runOnUiThread
                         if (droneMarker == null) {
                             droneMarker = Marker(map)
                             droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
@@ -150,14 +162,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 }
             }
         }
-        link.onStatus = { s ->
+        link.onStatus = status@ { s ->
+            if (destroyed) return@status
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 lastMsg = s
                 refreshStatus()
             }
         }
-        link.onProgress = { sent, total ->
+        link.onProgress = progress@ { sent, total ->
+            if (destroyed) return@progress
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 lastMsg = "Enviando $sent/$total"
                 refreshStatus()
             }
@@ -181,6 +197,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             refreshStatus()
         }
         findViewById<Button>(R.id.btnMission).setOnClickListener {
+            if (generatingMission) {
+                lastMsg = "Gerando missao..."
+                refreshStatus()
+                return@setOnClickListener
+            }
             if (polyPoints.size < 3) {
                 lastMsg = "Desenhe a area (min. 3 pontos)"
                 refreshStatus()
@@ -285,6 +306,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun generateMission() {
+        generatingMission = true
         val alt = edAlt.text.toString().toDoubleOrNull()
         val ovPct = edOverlap.text.toString().toDoubleOrNull()
         val spd = edSpeed.text.toString().toDoubleOrNull()
@@ -320,6 +342,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     lastMsg = "Erro: ${e.message}"
                     refreshStatus()
                 }
+            } finally {
+                runOnUiThread { generatingMission = false }
             }
         }.start()
     }
@@ -394,7 +418,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         try {
             val dir = getExternalFilesDir(null) ?: filesDir
             val f = File(dir, "missao.kml")
-            val alt = edAlt.text.toString().toDoubleOrNull() ?: 100.0
+            val alt = m.waypoints.firstOrNull()?.alt ?: (edAlt.text.toString().toDoubleOrNull() ?: 100.0)
             val sb = StringBuilder()
             sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
             sb.append("<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>Missao drone</name>")
@@ -475,22 +499,32 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         map.onResume()
         refreshStatus()
         handler.post(statusTick)
+        if (videoWanted && surface != null && videoDecoder == null) {
+            videoDecoder = VideoDecoder(surface!!)
+            videoDecoder?.start()
+        }
     }
 
     override fun onPause() {
         handler.removeCallbacks(statusTick)
         map.onPause()
+        videoDecoder?.stop()
+        videoDecoder = null
         super.onPause()
     }
 
     override fun onDestroy() {
+        destroyed = true
         handler.removeCallbacks(statusTick)
-        super.onDestroy()
+        link.onPacket = null
+        link.onStatus = null
+        link.onProgress = null
         videoWanted = false
         videoDecoder?.stop()
         videoDecoder = null
         link.close()
         Logger.stopFlight()
+        super.onDestroy()
     }
 
     private fun updatePoly() {

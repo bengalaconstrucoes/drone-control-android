@@ -89,7 +89,7 @@ object Logger {
         val now = System.currentTimeMillis()
         synchronized(lock) {
             val f = flightFile ?: return
-            if (now - lastFlight < 400) return
+            if (now - lastFlight < 200) return
             lastFlight = now
             try {
                 val line = String.format(

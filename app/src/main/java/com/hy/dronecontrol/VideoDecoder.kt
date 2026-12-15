@@ -39,6 +39,11 @@ class VideoDecoder(private val surface: Surface) {
         } catch (_: Exception) {
         }
         codec = null
+        try {
+            thread?.join(2000)
+        } catch (_: InterruptedException) {
+        }
+        thread = null
     }
 
     private fun loop() {

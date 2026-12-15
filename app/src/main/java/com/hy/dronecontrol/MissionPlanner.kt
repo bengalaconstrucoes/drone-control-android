@@ -93,7 +93,7 @@ object MissionPlanner {
         for (i in 0 until n) {
             val (x1, y1) = rotated[i]
             val (x2, y2) = rotated[(i + 1) % n]
-            if ((y1 > y) != (y2 > y)) {
+            if ((y1 >= y) != (y2 >= y)) {
                 xs.add(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
             }
         }
@@ -178,9 +178,13 @@ object MissionPlanner {
             val lb = unproject(b)
             Line(la.first, la.second, lb.first, lb.second)
         }
-        val outWp = waypoints.map { p ->
+        val rawWp = waypoints.map { p ->
             val ll = unproject(p)
             Waypoint(round8(ll.first), round8(ll.second), altitude, speed, true)
+        }
+        val outWp = mutableListOf<Waypoint>()
+        for (w in rawWp) {
+            if (outWp.isEmpty() || outWp.last().lat != w.lat || outWp.last().lon != w.lon) outWp.add(w)
         }
         val timeS = distance / max(0.5, speed) + outWp.size * 0.4
 
