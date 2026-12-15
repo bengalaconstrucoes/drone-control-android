@@ -773,7 +773,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val mapLp = if (flightMode) {
             FrameLayout.LayoutParams(corner, corner).apply {
                 gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
-                setMargins(margin, margin, margin, margin)
+                setMargins(margin, margin, margin, (180 * density).toInt())
             }
         } else {
             FrameLayout.LayoutParams(
