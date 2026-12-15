@@ -1,5 +1,6 @@
 package com.hy.dronecontrol
 
+import android.graphics.Color
 import android.os.Bundle
 import android.widget.Button
 import android.widget.TextView
@@ -8,11 +9,13 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 
 class MainActivity : AppCompatActivity() {
     private val link = DroneLink()
     private lateinit var tvStatus: TextView
     private lateinit var map: MapView
+    private var droneMarker: Marker? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
@@ -25,7 +28,27 @@ class MainActivity : AppCompatActivity() {
         map.controller.setZoom(15.0)
         map.controller.setCenter(center)
         link.onPacket = { data ->
-            runOnUiThread { tvStatus.text = "RX ${data.size} bytes" }
+            // Tenta extrair lat/lon x1e7 de pacotes >= 8 bytes
+            if (data.size >= 8) {
+                try {
+                    val lat = (data[0].toInt() and 0xFF or ((data[1].toInt() and 0xFF) shl 8) or ((data[2].toInt() and 0xFF) shl 16) or ((data[3].toInt() and 0xFF) shl 24)).toDouble() / 1e7
+                    val lon = (data[4].toInt() and 0xFF or ((data[5].toInt() and 0xFF) shl 8) or ((data[6].toInt() and 0xFF) shl 16) or ((data[7].toInt() and 0xFF) shl 24)).toDouble() / 1e7
+                    if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
+                        runOnUiThread {
+                            if (droneMarker == null) {
+                                droneMarker = Marker(map)
+                                droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                droneMarker?.title = "Drone"
+                                map.overlays.add(droneMarker)
+                            }
+                            droneMarker?.position = GeoPoint(lat, lon)
+                            map.invalidate()
+                            tvStatus.text = "Drone: %.6f, %.6f".format(lat, lon)
+                        }
+                    }
+                } catch (e: Exception) { }
+            }
+            runOnUiThread { if (tvStatus.text.startsWith("RX")) tvStatus.text = "RX ${data.size} bytes" }
         }
         findViewById<Button>(R.id.btnConnect).setOnClickListener {
             link.open()
@@ -40,7 +63,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 val pts = MissionPlanner.plan(poly, 100.0, MissionPlanner.CAM_1080P, 0.75, 0.70, 5.0)
                 runOnUiThread { tvStatus.text = "Enviando ${pts.size} pontos..." }
-                link.sendWaypoints(pts, 100, 5.0)
+                link.sendWaypoints(pts, 100, 5.0, true)
                 runOnUiThread { tvStatus.text = "Missao enviada (${pts.size} pts)" }
             }.start()
         }
