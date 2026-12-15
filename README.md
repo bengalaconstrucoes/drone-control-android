@@ -1,5 +1,7 @@
 # Drone Control (Android)
 
+App focado em drones da HuiYuan que usam o mesmo protocolo. Foi feito em base no app HFun PRO e nos logs do Genai S-X1.
+
 App Android nativo para controlar o drone HfunPro (HuiYuan) para mapeamento/ortofoto.
 
 ## Build
