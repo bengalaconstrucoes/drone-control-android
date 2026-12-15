@@ -6,6 +6,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import org.libsdl.app.SDLActivity
+import org.libsdl.app.FlySendInfo
 
 class DroneLink {
     @Volatile var onPacket: ((ByteArray) -> Unit)? = null
@@ -209,6 +211,29 @@ class DroneLink {
             isDaemon = true
             start()
         }
+    }
+
+    fun sendRTH() {
+        if (!isOpen) open()
+        Thread {
+            try {
+                val info = FlySendInfo()
+                info.GoHome = 1
+                val sdl = SDLActivity()
+                val data = sdl.nativeGetFlySendData2(info, 0)
+                if (data != null) {
+                    sendRaw(data)
+                    Logger.log("RTH", "pacote RTH enviado (${data.size} bytes)")
+                    onStatus?.invoke("RTH enviado")
+                } else {
+                    Logger.log("RTH", "native retornou null")
+                    onStatus?.invoke("RTH falhou (null)")
+                }
+            } catch (e: Throwable) {
+                Logger.log("RTH", "err: $e")
+                onStatus?.invoke("RTH falhou: ${e.message}")
+            }
+        }.start()
     }
 
     fun sendPhoto() = sendCameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE, "foto")

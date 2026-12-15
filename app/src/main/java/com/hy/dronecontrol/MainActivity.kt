@@ -352,6 +352,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             lastMsg = "Conexao parada"
             refreshStatus()
         }
+        findViewById<Button>(R.id.btnRTH).setOnClickListener {
+            if (!link.isOpen) {
+                lastMsg = "Toque Conectar antes de acionar RTH"
+                refreshStatus()
+                return@setOnClickListener
+            }
+            link.sendRTH()
+            lastMsg = "RTH acionado"
+            refreshStatus()
+        }
         findViewById<Button>(R.id.btnClear).setOnClickListener {
             polyPoints.clear()
             polyClosed = false
