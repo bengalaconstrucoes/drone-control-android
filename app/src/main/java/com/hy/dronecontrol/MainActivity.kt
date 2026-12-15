@@ -32,7 +32,6 @@ class MainActivity : AppCompatActivity() {
         val center = GeoPoint(-8.05, -34.90)
         map.controller.setZoom(15.0)
         map.controller.setCenter(center)
-        // toque para adicionar ponto
         val receiver = object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
                 polyPoints.add(p)
@@ -85,6 +84,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnPhoto).setOnClickListener {
             link.sendPhoto()
             tvStatus.text = "Foto pedida"
+        }
+        findViewById<Button>(R.id.btnClear).setOnClickListener {
+            polyPoints.clear()
+            if (polyOverlay != null) map.overlays.remove(polyOverlay)
+            polyOverlay = null
+            map.invalidate()
+            tvStatus.text = "Area limpa"
         }
     }
 
