@@ -1,12 +1,17 @@
 package org.libsdl.app
 
+// Espelho da classe original org/libsdl/app/FlySendInfo do HFunPro 1.5.75.
+// Os nomes dos campos e os valores padrao sao lidos pela libmain.so via JNI
+// (GetFieldID / GetIntField / GetByteArrayElements), entao precisam ser
+// identicos aos do app original.
 class FlySendInfo {
-    var roll: Int = 0
-    var pitch: Int = 0
-    var accelerate: Int = 0
-    var yaw: Int = 0
-    var TrimRoll: Int = 0
-    var TrimPitch: Int = 0
+    var roll: Int = 128
+    var pitch: Int = 128
+    var accelerate: Int = 128
+    var yaw: Int = 128
+    var TrimRoll: Int = 32
+    var TrimPitch: Int = 32
+    var FastMode: Int = 1
     var CFMode: Int = 0
     var FlipMode: Int = 0
     var GpsMode: Int = 0
@@ -31,7 +36,17 @@ class FlySendInfo {
     var SY: Int = 0
     var EX: Int = 0
     var EY: Int = 0
-    var data2: Int = 0
-    var data3: Int = 0
+    var VisionFollow: Int = 0
+    var followDirection: Int = 0
+    var followType: Int = 0
+    var speedLevel: Int = 0
+    var length: Int = 13
+    var length2: Int = 17
+    var length3: Int = 17
+    var lengthA9: Int = 17
+    var isSetLength: Boolean = false
+    var data: ByteArray = ByteArray(13)
+    var data2: ByteArray = ByteArray(17)
+    var data3: ByteArray = ByteArray(17)
+    var dataA9: ByteArray = ByteArray(17)
 }
-EOF

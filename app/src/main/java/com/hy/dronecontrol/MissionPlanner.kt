@@ -119,8 +119,9 @@ object MissionPlanner {
         hover: Int = 0
     ): Mission {
         require(polygon.size >= 3) { "o contorno precisa de pelo menos 3 pontos" }
-        require(altitude in 1.0..500.0) { "altitude fora da faixa (1 a 500 m)" }
-        require(speed > 0.0) { "velocidade invalida" }
+        // Limites do protocolo: altitude em 5 bits (1..31 m) e velocidade em 7 bits (0,1..12,7 m/s).
+        require(altitude in 1.0..31.0) { "altitude fora da faixa do protocolo (1 a 31 m)" }
+        require(speed in 0.1..12.7) { "velocidade fora da faixa do protocolo (0,1 a 12,7 m/s)" }
         require(overlapFront in 0.0..0.95) { "sobreposicao frontal fora da faixa (0 a 95%)" }
         require(overlapSide in 0.0..0.95) { "sobreposicao lateral fora da faixa (0 a 95%)" }
 
@@ -128,6 +129,7 @@ object MissionPlanner {
         val lon0 = polygon.sumOf { it.second } / polygon.size
         val (my, mx) = metersPerDeg(lat0)
         val flat = polygon.map { Pair((it.second - lon0) * mx, (it.first - lat0) * my) }
+        require(flat.any { hypot(it.first, it.second) > 0.5 }) { "contorno degenerado (pontos coincidentes)" }
 
         val bearing = longestEdgeBearing(polygon)
         val rotated = rotate(flat, -bearing)

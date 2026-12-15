@@ -6,8 +6,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
-import org.libsdl.app.SDLActivity
+import kotlin.math.roundToInt
 import org.libsdl.app.FlySendInfo
+import org.libsdl.app.SDLActivity
 
 class DroneLink {
     @Volatile var onPacket: ((ByteArray) -> Unit)? = null
@@ -22,6 +23,11 @@ class DroneLink {
     @Volatile private var lastPacketMs = 0L
     private val sendLock = Any()
     private val hexCount = ConcurrentHashMap<Int, Int>()
+    private val cameraLock = Any()
+
+    @Volatile private var rthThread: Thread? = null
+    @Volatile private var rthActive = false
+    private val rthLock = Any()
 
     @Synchronized
     fun open() {
@@ -32,11 +38,21 @@ class DroneLink {
             s.reuseAddress = true
             s.bind(InetSocketAddress(9961))
         } catch (e: Exception) {
-            Logger.log("UDP", "bind 9961 falhou: $e")
-            onStatus?.invoke("Erro: bind 9961 falhou")
+            Logger.log("UDP", "bind 9961 falhou: $e; tentando porta efemera")
             try { s?.close() } catch (_: Exception) { }
             s = null
-            return
+            try {
+                // O app original tambem usa porta local efemera e registra o
+                // app no drone com CMD_BIND_APP_UDP (89).
+                s = DatagramSocket(null)
+                s.reuseAddress = true
+                s.bind(InetSocketAddress(0))
+            } catch (e2: Exception) {
+                Logger.log("UDP", "bind porta efemera falhou: $e2")
+                onStatus?.invoke("Erro: falha ao abrir UDP")
+                try { s?.close() } catch (_: Exception) { }
+                return
+            }
         }
         val ds = s ?: return
         ds.soTimeout = 1000
@@ -97,13 +113,20 @@ class DroneLink {
         } catch (_: InterruptedException) {
         }
         watchdogThread = null
+        val rt = rthThread
+        try {
+            rt?.join(1000)
+        } catch (_: InterruptedException) {
+        }
+        rthThread = null
+        synchronized(rthLock) { rthActive = false }
         lastPacketMs = 0L
         onStatus?.invoke("Desconectado")
     }
 
     private fun receiveLoop(s: DatagramSocket) {
         val buf = ByteArray(4096)
-        while (isOpen && !s.isClosed) {
+        while (isOpen && socket === s && !s.isClosed) {
             try {
                 val pkt = DatagramPacket(buf, buf.size)
                 s.receive(pkt)
@@ -114,14 +137,17 @@ class DroneLink {
             } catch (e: java.net.SocketTimeoutException) {
                 // timeout normal
             } catch (e: Exception) {
-                if (isOpen) Logger.log("UDP", "recv err: $e")
-                try { s.close() } catch (_: Exception) { }
+                if (isOpen && socket === s) Logger.log("UDP", "recv err: $e")
                 break
             }
         }
-        if (isOpen) {
+        // So mexe no estado compartilhado se ainda for a conexao atual
+        // (evita que um recv antigo derrube uma conexao reaberta).
+        if (socket === s) {
+            val estavaAberto = isOpen
             isOpen = false
-            onStatus?.invoke("Desconectado")
+            socket = null
+            if (estavaAberto) onStatus?.invoke("Desconectado")
         }
     }
 
@@ -154,40 +180,77 @@ class DroneLink {
         }
     }
 
-    // Envia waypoints um por vez, com pausa entre eles. Retorna quantos foram enviados.
+    // Envia waypoints um por vez (20 ms entre pontos), em lotes de no maximo
+    // 31 pontos como o FlyControlManager original. O numero do waypoint e o
+    // indice absoluto na missao (nao faz wrap silencioso em idx % 31).
+    // Retorna quantos foram enviados.
     fun sendWaypoints(points: List<MissionPlanner.Waypoint>, delayMs: Long = 20): Int {
-        if (!isOpen) open()
+        if (!isOpen) {
+            Logger.log("WP", "sendWaypoints ignorado: link fechado")
+            onStatus?.invoke("Toque Conectar antes de enviar")
+            return 0
+        }
         val total = points.size
-        var sent = 0
+        if (total == 0) return 0
+        if (total > DroneProtocol.MAX_WAYPOINT_INDEX + 1) {
+            val msg = "Missao grande demais (max ${DroneProtocol.MAX_WAYPOINT_INDEX + 1} pontos)"
+            Logger.log("WP", msg)
+            onStatus?.invoke(msg)
+            return 0
+        }
+        // Valida tudo antes de enviar o primeiro pacote.
+        val bodies = ArrayList<ByteArray>(total)
         for ((idx, p) in points.withIndex()) {
-            if (!isOpen) break
-            val body = DroneProtocol.waypointBody(
-                p.lat, p.lon, idx % DroneProtocol.MAX_WAYPOINTS,
-                p.alt.toInt(), p.speed
-            )
-            sendRaw(DroneProtocol.frame(body, 0, false))
-            if (!isOpen) break
-            sent++
-            onProgress?.invoke(sent, total)
-            if (idx < total - 1) {
-                try {
-                    Thread.sleep(delayMs)
-                } catch (_: InterruptedException) {
-                    break
-                }
+            try {
+                bodies.add(
+                    DroneProtocol.waypointBody(
+                        p.lat, p.lon, idx, p.alt.roundToInt(), p.speed
+                    )
+                )
+            } catch (e: IllegalArgumentException) {
+                val msg = "Waypoint ${idx + 1} invalido: ${e.message}"
+                Logger.log("WP", msg)
+                onStatus?.invoke(msg)
+                return 0
             }
+        }
+        val batches = (total + DroneProtocol.MAX_WAYPOINTS - 1) / DroneProtocol.MAX_WAYPOINTS
+        var sent = 0
+        try {
+            var batch = 0
+            while (batch < batches) {
+                if (!isOpen) break
+                val start = batch * DroneProtocol.MAX_WAYPOINTS
+                val end = minOf(start + DroneProtocol.MAX_WAYPOINTS, total)
+                if (batches > 1) {
+                    val msg = "Enviando lote ${batch + 1}/$batches (${start + 1}-$end de $total)"
+                    Logger.log("WP", msg)
+                    onStatus?.invoke(msg)
+                }
+                for (idx in start until end) {
+                    if (!isOpen) break
+                    sendRaw(DroneProtocol.frame(bodies[idx], 0, false))
+                    if (!isOpen) break
+                    sent++
+                    onProgress?.invoke(sent, total)
+                    if (idx < total - 1) Thread.sleep(delayMs)
+                }
+                batch++
+                if (batch < batches && isOpen) Thread.sleep(150)
+            }
+        } catch (_: InterruptedException) {
         }
         return sent
     }
 
-    @Volatile private var cameraBusy = false
-
     private fun sendCameraCommand(cmd: Int, name: String) {
-        if (cameraBusy) {
-            Logger.log("TCP", "$name ignorado: comando de camera em andamento")
-            return
+        synchronized(cameraLock) {
+            if (cameraBusy) {
+                Logger.log("TCP", "$name ignorado: comando de camera em andamento")
+                return
+            }
+            cameraBusy = true
         }
-        cameraBusy = true
         Thread({
             var sock: Socket? = null
             try {
@@ -213,30 +276,78 @@ class DroneLink {
         }
     }
 
+    @Volatile private var cameraBusy = false
+
+    // RTH: replica o FlySendRunnable original no protocolo 4:
+    //   FlySendInfo.GoHome=1 -> nativeGetFlySendDataA9(info, length=13, true)
+    //   -> 17 bytes em info.dataA9 -> HyFollowHeader (HandFollowPkt, 19 bytes)
+    //   + dataA9 -> UDP 19798, repetido a cada ~10 ms por ~1,5 s.
+    // No original o GoHome fica ativo por ~1 s e depois e zerado.
     fun sendRTH() {
-        if (!isOpen) open()
-        Thread {
+        if (!isOpen) {
+            onStatus?.invoke("Toque Conectar antes de acionar RTH")
+            return
+        }
+        synchronized(rthLock) {
+            if (rthActive) {
+                Logger.log("RTH", "RTH ja em andamento")
+                return
+            }
+            rthActive = true
+        }
+        Thread({
             try {
                 val info = FlySendInfo()
                 info.GoHome = 1
-                val sdl = SDLActivity()
-                val data = sdl.nativeGetFlySendData2(info, 0)
-                if (data != null) {
-                    sendRaw(data)
-                    Logger.log("RTH", "pacote RTH enviado (${data.size} bytes)")
-                    onStatus?.invoke("RTH enviado")
+                // VisionType=0 (padrao original) -> HandFollowPkt; nunca e
+                // alterado para 3 no app original em voo normal.
+                info.VisionType = 0
+                SDLActivity.getFlySendDataA9(info, true)
+                val dataA9 = info.dataA9
+                val packet = if (info.VisionType == 3) {
+                    DroneProtocol.frame(dataA9, 0, false)
                 } else {
-                    Logger.log("RTH", "native retornou null")
-                    onStatus?.invoke("RTH falhou (null)")
+                    val followType = if (info.VisionType == 2) 2 else 3
+                    DroneProtocol.followPacket(dataA9, followType, info.SX, info.SY, info.EX, info.EY)
                 }
+                Logger.log("RTH", "GoHome=${info.GoHome} dataA9=${Logger.hexString(dataA9)}")
+                if (dataA9.size < 7 || (dataA9[6].toInt() and 0x20) == 0) {
+                    Logger.log("RTH", "AVISO: bit GoHome (byte 6 bit 5) nao esta setado em dataA9")
+                }
+                Logger.log("RTH", "pacote ${packet.size} bytes: ${Logger.hexString(packet)}")
+                onStatus?.invoke("Enviando RTH...")
+                val start = System.currentTimeMillis()
+                var count = 0
+                while (isOpen && System.currentTimeMillis() - start < RTH_DURATION_MS) {
+                    sendRaw(packet)
+                    count++
+                    Thread.sleep(RTH_INTERVAL_MS)
+                }
+                val elapsed = System.currentTimeMillis() - start
+                Logger.log("RTH", "RTH enviado $count vezes em $elapsed ms")
+                if (isOpen) onStatus?.invoke("RTH enviado ($count pacotes)")
             } catch (e: Throwable) {
                 Logger.log("RTH", "err: $e")
                 onStatus?.invoke("RTH falhou: ${e.message}")
+            } finally {
+                synchronized(rthLock) {
+                    rthActive = false
+                    rthThread = null
+                }
             }
-        }.start()
+        }, "rth-send").apply {
+            isDaemon = true
+            synchronized(rthLock) { rthThread = this }
+            start()
+        }
     }
 
     fun sendPhoto() = sendCameraCommand(DroneProtocol.CMD_IMG_RC_CAPTURE, "foto")
     fun startVideo() = sendCameraCommand(DroneProtocol.CMD_VID_RC_START, "video inicio")
     fun stopVideo() = sendCameraCommand(DroneProtocol.CMD_VID_RC_STOP, "video parada")
+
+    companion object {
+        private const val RTH_DURATION_MS = 1500L
+        private const val RTH_INTERVAL_MS = 10L
+    }
 }

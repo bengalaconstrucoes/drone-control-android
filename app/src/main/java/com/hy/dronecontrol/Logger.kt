@@ -16,6 +16,10 @@ object Logger {
     private val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     private val lock = Any()
 
+    // SimpleDateFormat nao e thread-safe; sempre formatar sob o lock.
+    private fun stamp(now: Long = System.currentTimeMillis()): String =
+        synchronized(lock) { sdf.format(Date(now)) }
+
     fun init(ctx: Context) {
         try {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -26,7 +30,7 @@ object Logger {
                 val old = File(dir, "drone-control.log.old")
                 f.renameTo(old)
             }
-            append("=== Logger init ${sdf.format(Date())} ===")
+            append("=== Logger init ${stamp()} ===")
         } catch (e: Exception) {
             Log.e("Logger", "init err: $e")
         }
@@ -36,7 +40,7 @@ object Logger {
         Log.d(tag, msg)
         synchronized(lock) {
             try {
-                val line = "${sdf.format(Date())} [$tag] $msg"
+                val line = "${sdf.format(Date())} [$tag] $msg" // ja sob lock
                 file?.let { f ->
                     FileWriter(f, true).use { it.appendLine(line) }
                 }

@@ -29,8 +29,11 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
-import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val link = DroneLink()
@@ -84,9 +87,23 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val sat: Int?
     )
 
+    // Dados congelados no instante do clique em "Foto" para o geotag.
+    private data class ShotInfo(
+        val lat: Double?,
+        val lon: Double?,
+        val alt: Double?,
+        val yaw: Double?,
+        val speedH: Double?,
+        val volt: Double?,
+        val sat: Int?,
+        val dist: Int?,
+        val timeMs: Long
+    )
+
     private val handler = Handler(Looper.getMainLooper())
     private val statusTick = object : Runnable {
         override fun run() {
+            if (destroyed || isDestroyed) return
             refreshStatus()
             handler.postDelayed(this, 2000)
         }
@@ -145,12 +162,20 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         link.onPacket = packet@ { data ->
             if (destroyed) return@packet
+            val packets = DroneProtocol.parsePackets(data)
+            if (packets.isEmpty()) return@packet
             val gps = synchronized(telemetry) {
-                val updated = DroneProtocol.applyPacket(data, telemetry)
-                val lat = telemetry.lat
-                val lon = telemetry.lon
-                if (!updated || lat == null || lon == null) null
-                else Snapshot(lat, lon, telemetry.altM, telemetry.yawDeg, telemetry.voltage, telemetry.satellites)
+                var anyGps = false
+                for (p in packets) {
+                    if (DroneProtocol.applyPacket(p, telemetry)) anyGps = true
+                }
+                if (!anyGps) null
+                else {
+                    val lat = telemetry.lat
+                    val lon = telemetry.lon
+                    if (lat == null || lon == null) null
+                    else Snapshot(lat, lon, telemetry.altM, telemetry.yawDeg, telemetry.voltage, telemetry.satellites)
+                }
             }
             if (gps != null) {
                 val now = System.currentTimeMillis()
@@ -163,7 +188,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     lastGpsMs = now
                     Logger.flight(gps.lat, gps.lon, gps.alt, gps.yaw, gps.volt, gps.sat)
                     runOnUiThread {
-                        if (isDestroyed) return@runOnUiThread
+                        if (destroyed || isDestroyed) return@runOnUiThread
                         if (droneMarker == null) {
                             droneMarker = Marker(map)
                             droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
@@ -180,7 +205,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         link.onStatus = status@ { s ->
             if (destroyed) return@status
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (destroyed || isDestroyed) return@runOnUiThread
                 lastMsg = s
                 refreshStatus()
             }
@@ -188,7 +213,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         link.onProgress = progress@ { sent, total ->
             if (destroyed) return@progress
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (destroyed || isDestroyed) return@runOnUiThread
                 lastMsg = "Enviando $sent/$total"
                 refreshStatus()
             }
@@ -204,11 +229,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             refreshStatus()
         }
         findViewById<Button>(R.id.btnAuto).setOnClickListener {
-            edAlt.setText("100")
+            edAlt.setText("30")
             edOverlap.setText("75")
             edSpeed.setText("5")
             spCam.setSelection(0)
-            lastMsg = "Auto: 100m, 75%, 5m/s, 1080p"
+            lastMsg = "Auto: 30m, 75%, 5m/s, 1080p (altitude max. 31m)"
             refreshStatus()
         }
         findViewById<Button>(R.id.btnMission).setOnClickListener {
@@ -230,72 +255,48 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 refreshStatus()
                 return@setOnClickListener
             }
+            val shot = captureShot()
             link.sendPhoto()
-            val gpsAtShot = lastGps
-            val altAtShot = telemetry.altM
-            val yawAtShot = telemetry.yawDeg
-            val speedHAtShot = telemetry.speedH
-            val voltAtShot = telemetry.voltage
-            val satAtShot = telemetry.satellites
-            val distAtShot = telemetry.distanceM
-            lastMsg = "Foto pedida"
+            lastMsg = "Foto pedida..."
             refreshStatus()
-            Thread {
-                Thread.sleep(4000)
-                if (isDestroyed) return@Thread
+            Thread({
                 val base = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
                 val dir = File(base ?: cacheDir, "DroneControl").apply { mkdirs() }
-                var file: File? = null
-                for (remote in listOf("/tmp/photo/", "/mnt/photo/")) {
-                    file = PhotoDownloader.downloadLatest(remote, dir, lastDownloadedPhoto)
-                    if (file != null) break
-                }
-                if (file != null) {
-                    lastDownloadedPhoto = file.name
+                val exclude = lastDownloadedPhoto?.let { setOf(it) } ?: emptySet()
+                val dl = PhotoDownloader.waitForNewPhoto(
+                    remoteDirs = listOf("/tmp/photo/", "/mnt/photo/"),
+                    localDir = dir,
+                    minTimeMs = shot.timeMs,
+                    excludeNames = exclude,
+                    timeoutMs = 15000L,
+                    pollMs = 1000L
+                )
+                if (dl != null) {
+                    if (!destroyed) lastDownloadedPhoto = dl.remoteName
                     try {
-                        val exif = ExifInterface(file.absolutePath)
-                        if (gpsAtShot != null) exif.setLatLong(gpsAtShot.first, gpsAtShot.second)
-                        if (altAtShot != null) {
-                            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, "${altAtShot}/1")
-                            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, if (altAtShot >= 0) "0" else "1")
-                        }
-                        if (yawAtShot != null) {
-                            exif.setAttribute(ExifInterface.TAG_GPS_TRACK, "${yawAtShot}/1")
-                            exif.setAttribute(ExifInterface.TAG_GPS_TRACK_REF, "T")
-                        }
-                        if (speedHAtShot != null) {
-                            exif.setAttribute(ExifInterface.TAG_GPS_SPEED, "${(speedHAtShot * 3.6)}/1")
-                            exif.setAttribute(ExifInterface.TAG_GPS_SPEED_REF, "K")
-                        }
-                        val now = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-                        exif.setAttribute(ExifInterface.TAG_DATETIME, now)
-                        exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, now)
-                        val desc = buildString {
-                            append("Drone HfunPro")
-                            if (voltAtShot != null) append(" | V=${String.format(java.util.Locale.US, "%.1f", voltAtShot)}")
-                            if (satAtShot != null) append(" | sat=$satAtShot")
-                            if (distAtShot != null) append(" | dist=${distAtShot}m")
-                        }
-                        exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, desc)
-                        exif.saveAttributes()
+                        geotag(dl.file, shot)
                     } catch (e: Exception) {
                         Logger.log("PHOTO", "geotag err: $e")
                     }
                     runOnUiThread {
-                        if (!isDestroyed) {
-                            lastMsg = "Foto salva: ${file.name}"
+                        if (!destroyed && !isDestroyed) {
+                            lastMsg = "Foto salva: ${dl.file.name}"
                             refreshStatus()
                         }
                     }
                 } else {
+                    Logger.log("PHOTO", "nenhuma foto nova encontrada via FTP")
                     runOnUiThread {
-                        if (!isDestroyed) {
-                            lastMsg = "Foto pedida (sem download)"
+                        if (!destroyed && !isDestroyed) {
+                            lastMsg = "Foto pedida (sem foto nova)"
                             refreshStatus()
                         }
                     }
                 }
-            }.start()
+            }, "photo-dl").apply {
+                isDaemon = true
+                start()
+            }
         }
         findViewById<Button>(R.id.btnVidStart).setOnClickListener {
             if (!link.isOpen) {
@@ -307,13 +308,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             videoWanted = true
             lastMsg = "Video ligado"
             refreshStatus()
-            Thread {
+            Thread({
                 try {
                     Thread.sleep(1200)
                 } catch (_: InterruptedException) {
                 }
                 runOnUiThread {
-                    if (isDestroyed) return@runOnUiThread
+                    if (destroyed || isDestroyed) return@runOnUiThread
                     if (videoWanted) {
                         val s = surface
                         if (s != null && videoDecoder == null) {
@@ -322,13 +323,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         }
                     }
                 }
-            }.start()
+            }, "video-start").apply {
+                isDaemon = true
+                start()
+            }
         }
         findViewById<Button>(R.id.btnVidStop).setOnClickListener {
             videoWanted = false
             videoDecoder?.stop()
             videoDecoder = null
-            link.stopVideo()
+            if (link.isOpen) link.stopVideo()
             lastMsg = "Video desligado"
             refreshStatus()
         }
@@ -394,12 +398,74 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun captureShot(): ShotInfo {
+        val gps = lastGps
+        synchronized(telemetry) {
+            return ShotInfo(
+                lat = gps?.first,
+                lon = gps?.second,
+                alt = telemetry.altM,
+                yaw = telemetry.yawDeg,
+                speedH = telemetry.speedH,
+                volt = telemetry.voltage,
+                sat = telemetry.satellites,
+                dist = telemetry.distanceM,
+                timeMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    // EXIF GPS rational com denominador inteiro (num/100).
+    private fun rational(v: Double): String {
+        val num = (v * 100.0).roundToInt()
+        return "$num/100"
+    }
+
+    private fun geotag(file: File, shot: ShotInfo) {
+        val exif = ExifInterface(file.absolutePath)
+        if (shot.lat != null && shot.lon != null) exif.setLatLong(shot.lat, shot.lon)
+        if (shot.alt != null) {
+            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, rational(kotlin.math.abs(shot.alt)))
+            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, if (shot.alt >= 0) "0" else "1")
+        }
+        if (shot.yaw != null) {
+            var yaw = shot.yaw % 360.0
+            if (yaw < 0) yaw += 360.0
+            exif.setAttribute(ExifInterface.TAG_GPS_TRACK, rational(yaw))
+            exif.setAttribute(ExifInterface.TAG_GPS_TRACK_REF, "T")
+        }
+        if (shot.speedH != null) {
+            exif.setAttribute(ExifInterface.TAG_GPS_SPEED, rational(shot.speedH * 3.6))
+            exif.setAttribute(ExifInterface.TAG_GPS_SPEED_REF, "K")
+        }
+        val local = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
+        val utc = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val date = Date(shot.timeMs)
+        exif.setAttribute(ExifInterface.TAG_DATETIME, local.format(date))
+        exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, local.format(date))
+        if (shot.lat != null && shot.lon != null) {
+            val u = utc.format(date)
+            exif.setAttribute(ExifInterface.TAG_GPS_DATESTAMP, u.substring(0, 10))
+            exif.setAttribute(ExifInterface.TAG_GPS_TIMESTAMP, u.substring(11))
+        }
+        val desc = buildString {
+            append("Drone HfunPro")
+            if (shot.volt != null) append(" | V=${String.format(Locale.US, "%.1f", shot.volt)}")
+            if (shot.sat != null) append(" | sat=${shot.sat}")
+            if (shot.dist != null) append(" | dist=${shot.dist}m")
+        }
+        exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, desc)
+        exif.saveAttributes()
+    }
+
     private fun generateMission() {
         val alt = edAlt.text.toString().toDoubleOrNull()
         val ovPct = edOverlap.text.toString().toDoubleOrNull()
         val spd = edSpeed.text.toString().toDoubleOrNull()
-        if (alt == null || alt !in 1.0..500.0) {
-            lastMsg = "Altitude invalida (1 a 500 m)"
+        if (alt == null || alt !in DroneProtocol.MIN_WAYPOINT_ALT.toDouble()..DroneProtocol.MAX_WAYPOINT_ALT.toDouble()) {
+            lastMsg = "Altitude invalida: use ${DroneProtocol.MIN_WAYPOINT_ALT} a ${DroneProtocol.MAX_WAYPOINT_ALT} m (limite do protocolo)"
             refreshStatus()
             return
         }
@@ -408,8 +474,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             refreshStatus()
             return
         }
-        if (spd == null || spd <= 0.0) {
-            lastMsg = "Velocidade invalida"
+        if (spd == null || spd !in 0.1..DroneProtocol.MAX_WAYPOINT_SPEED) {
+            lastMsg = "Velocidade invalida (0,1 a ${DroneProtocol.MAX_WAYPOINT_SPEED} m/s)"
             refreshStatus()
             return
         }
@@ -428,19 +494,29 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val poly = polySnapshot.map { Pair(it.latitude, it.longitude) }
         lastMsg = "Gerando missao..."
         refreshStatus()
-        Thread {
+        Thread({
+            var m: MissionPlanner.Mission? = null
+            var err: String? = null
             try {
-                val m = MissionPlanner.plan(poly, alt, cam, ovPct / 100.0, ovPct / 100.0, spd)
-                runOnUiThread { showMission(m) }
+                m = MissionPlanner.plan(poly, alt, cam, ovPct / 100.0, ovPct / 100.0, spd)
             } catch (e: Exception) {
-                runOnUiThread {
-                    lastMsg = "Erro: ${e.message}"
+                err = e.message
+            }
+            runOnUiThread {
+                generatingMission = false
+                if (destroyed || isDestroyed) return@runOnUiThread
+                val mission = m
+                if (mission != null) {
+                    showMission(mission)
+                } else {
+                    lastMsg = "Erro: ${err ?: "falha ao gerar missao"}"
                     refreshStatus()
                 }
-            } finally {
-                runOnUiThread { generatingMission = false }
             }
-        }.start()
+        }, "mission-plan").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun showMission(m: MissionPlanner.Mission) {
@@ -464,9 +540,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         )
         lastMsg = "Missao: $summary"
         refreshStatus()
+        val batches = (m.waypoints.size + DroneProtocol.MAX_WAYPOINTS - 1) / DroneProtocol.MAX_WAYPOINTS
+        val batchNote = if (batches > 1) {
+            "\n\nAtencao: o protocolo envia em lotes de ${DroneProtocol.MAX_WAYPOINTS} pontos; serao $batches lotes."
+        } else ""
+        val altText = String.format(Locale.US, "%.0f", m.waypoints.firstOrNull()?.alt ?: 0.0)
         AlertDialog.Builder(this)
             .setTitle("Enviar missao?")
-            .setMessage("$summary\n\nAltura: ${edAlt.text} m\nPontos: ${m.waypoints.size}\n\nEnviar para o drone agora?")
+            .setMessage("$summary\n\nAltura: $altText m\nPontos: ${m.waypoints.size}$batchNote\n\nEnviar para o drone agora?")
             .setPositiveButton("Enviar") { _, _ -> sendMission(m) }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -484,17 +565,27 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             return
         }
         sendingMission = true
-        Thread {
-            if (isDestroyed) return@Thread
-            val n = link.sendWaypoints(m.waypoints)
+        Thread({
+            val n = if (destroyed) 0 else try {
+                link.sendWaypoints(m.waypoints)
+            } catch (e: Exception) {
+                Logger.log("WP", "send err: $e")
+                0
+            }
+            sendingMission = false
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                lastMsg = if (n == m.waypoints.size) "Missao enviada (${n} pts)"
-                else "Envio interrompido ($n/${m.waypoints.size})"
-                sendingMission = false
+                if (destroyed || isDestroyed) return@runOnUiThread
+                lastMsg = when {
+                    n == m.waypoints.size -> "Missao enviada (${n} pts)"
+                    n == 0 -> "Missao nao enviada (veja o log)"
+                    else -> "Envio interrompido ($n/${m.waypoints.size})"
+                }
                 refreshStatus()
             }
-        }.start()
+        }, "mission-send").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun clearRoute() {
@@ -522,7 +613,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         try {
             val dir = getExternalFilesDir(null) ?: filesDir
             val f = File(dir, "missao.kml")
-            val alt = m.waypoints.firstOrNull()?.alt ?: (edAlt.text.toString().toDoubleOrNull() ?: 100.0)
+            val alt = m.waypoints.firstOrNull()?.alt ?: (edAlt.text.toString().toDoubleOrNull() ?: 30.0)
             val sb = StringBuilder()
             sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
             sb.append("<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>Missao drone</name>")
@@ -613,6 +704,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onResume()
         map.onResume()
         refreshStatus()
+        handler.removeCallbacks(statusTick)
         handler.post(statusTick)
         if (videoWanted && surface != null && videoDecoder == null) {
             videoDecoder = VideoDecoder(surface!!)
@@ -630,7 +722,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         destroyed = true
-        handler.removeCallbacks(statusTick)
+        handler.removeCallbacksAndMessages(null)
         link.onPacket = null
         link.onStatus = null
         link.onProgress = null
