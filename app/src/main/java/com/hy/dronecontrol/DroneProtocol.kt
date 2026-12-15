@@ -20,56 +20,45 @@ object DroneProtocol {
         return crc
     }
 
-    fun frame(body: ByteArray, type: Int = 0): ByteArray {
+    fun frame(body: ByteArray, type: Int = 0, crc: Boolean = false): ByteArray {
         val len = body.size
         val hdr = byteArrayOf(0x48, type.toByte(), 4, len.toByte())
-        val crc = crc16Itu(body)
-        val crcBytes = byteArrayOf((crc and 0xFF).toByte(), ((crc shr 8) and 0xFF).toByte())
-        return hdr + body + crcBytes
+        return if (crc) hdr + body + byteArrayOf((crc16Itu(body) and 0xFF).toByte(), ((crc16Itu(body) shr 8) and 0xFF).toByte()) else hdr + body
     }
 
-    // Layout provável dos 16 bytes do waypoint (confirmar com captura real).
-    fun waypointBody(lat: Double, lon: Double, idx: Int, alt: Int, speed: Double): ByteArray {
+    // Formato real dos 16 bytes do waypoint (confirmado via disassembly de libmain.so).
+    fun waypointBody(lat: Double, lon: Double, idx: Int, alt: Int, speed: Double, hoverTime: Int = 0): ByteArray {
         val latI = (lat * 1e7).toInt()
         val lonI = (lon * 1e7).toInt()
+        val speedI = (speed * 10).toInt()
+        val altI = alt and 0x1F
+        val numI = idx and 0xFFF
+        val timeI = hoverTime and 0xFF
+        val packed = (timeI shl 24) or (speedI shl 17) or (numI shl 5) or altI
         val buf = ByteArray(16)
-        // lat (4 bytes LE)
-        buf[0] = (latI and 0xFF).toByte()
-        buf[1] = ((latI shr 8) and 0xFF).toByte()
-        buf[2] = ((latI shr 16) and 0xFF).toByte()
-        buf[3] = ((latI shr 24) and 0xFF).toByte()
+        buf[0] = 0x68.toByte()
+        buf[1] = 0x04.toByte()
+        buf[2] = 0x0C.toByte()
         // lon (4 bytes LE)
-        buf[4] = (lonI and 0xFF).toByte()
-        buf[5] = ((lonI shr 8) and 0xFF).toByte()
-        buf[6] = ((lonI shr 16) and 0xFF).toByte()
-        buf[7] = ((lonI shr 24) and 0xFF).toByte()
-        // alt (2 bytes LE)
-        buf[8] = (alt and 0xFF).toByte()
-        buf[9] = ((alt shr 8) and 0xFF).toByte()
-        // wait (2 bytes LE) = 0
-        buf[10] = 0
-        buf[11] = 0
-        // speed (2 bytes LE) x10
-        val sp = (speed * 10).toInt()
-        buf[12] = (sp and 0xFF).toByte()
-        buf[13] = ((sp shr 8) and 0xFF).toByte()
-        // reserved (2 bytes)
-        buf[14] = 0
-        buf[15] = 0
-        return buf
-    }
-
-    // Lote de waypoints: 4 bytes header (count + offset) + 16 bytes por ponto.
-    fun waypointBatch(points: List<Pair<Double, Double>>, startIdx: Int, alt: Int, speed: Double): ByteArray {
-        val buf = ByteArray(4 + points.size * 16)
-        buf[0] = (points.size and 0xFF).toByte()
-        buf[1] = ((startIdx shr 0) and 0xFF).toByte()
-        buf[2] = ((startIdx shr 8) and 0xFF).toByte()
-        buf[3] = 0
-        for (i in points.indices) {
-            val wb = waypointBody(points[i].first, points[i].second, startIdx + i, alt, speed)
-            System.arraycopy(wb, 0, buf, 4 + i * 16, 16)
-        }
+        buf[3] = (lonI and 0xFF).toByte()
+        buf[4] = ((lonI shr 8) and 0xFF).toByte()
+        buf[5] = ((lonI shr 16) and 0xFF).toByte()
+        buf[6] = ((lonI shr 24) and 0xFF).toByte()
+        // lat (4 bytes LE)
+        buf[7] = (latI and 0xFF).toByte()
+        buf[8] = ((latI shr 8) and 0xFF).toByte()
+        buf[9] = ((latI shr 16) and 0xFF).toByte()
+        buf[10] = ((latI shr 24) and 0xFF).toByte()
+        // packed (4 bytes LE)
+        buf[11] = (packed and 0xFF).toByte()
+        buf[12] = ((packed shr 8) and 0xFF).toByte()
+        buf[13] = ((packed shr 16) and 0xFF).toByte()
+        buf[14] = ((packed shr 24) and 0xFF).toByte()
+        // checksum: XOR de bytes 0-14, depois XOR com 8
+        var chk = 0
+        for (i in 0 until 15) chk = chk xor (buf[i].toInt() and 0xFF)
+        chk = chk xor 8
+        buf[15] = (chk and 0xFF).toByte()
         return buf
     }
 

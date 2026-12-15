@@ -48,24 +48,19 @@ class DroneLink {
         socket?.send(pkt)
     }
 
+    // Envia waypoints um por vez, 20 ms entre pontos (como o app original).
     fun sendWaypoints(points: List<Pair<Double, Double>>, altitude: Int, speed: Double, photo: Boolean = true) {
-        val batchSize = 31
-        var idx = 0
         val total = points.size
-        while (idx < total) {
-            val end = minOf(idx + batchSize, total)
-            val batch = points.subList(idx, end)
-            val body = DroneProtocol.waypointBatch(batch, idx, altitude, speed)
-            sendRaw(DroneProtocol.frame(body, 2))
+        for (idx in points.indices) {
+            val p = points[idx]
+            val body = DroneProtocol.waypointBody(p.first, p.second, idx % DroneProtocol.MAX_WAYPOINTS, altitude, speed)
+            sendRaw(DroneProtocol.frame(body, 0, false))
             Thread.sleep(20)
             if (photo) {
-                for (p in batch) {
-                    sendPhoto()
-                    Thread.sleep(300)
-                }
+                sendPhoto()
+                Thread.sleep(300)
             }
-            idx = end
-            onProgress?.invoke(idx, total)
+            onProgress?.invoke(idx + 1, total)
         }
     }
 
