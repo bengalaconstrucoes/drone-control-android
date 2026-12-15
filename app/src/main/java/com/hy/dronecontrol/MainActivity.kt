@@ -97,6 +97,22 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var remainingTimeS = 0.0
     private var flightMode = false
     private var missionSpeed = 5.0
+
+    private val googleSat by lazy {
+        object : org.osmdroid.tileprovider.tilesource.XYTileSource(
+            "GoogleSat", 0, 19, 256, ".png",
+            arrayOf("https://mt1.google.com")
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                return String.format(
+                    "https://mt1.google.com/vt/lyrs=s&x=%d&y=%d&z=%d",
+                    org.osmdroid.util.MapTileIndex.getX(pMapTileIndex),
+                    org.osmdroid.util.MapTileIndex.getY(pMapTileIndex),
+                    org.osmdroid.util.MapTileIndex.getZoom(pMapTileIndex)
+                )
+            }
+        }
+    }
     private val telemetry = DroneProtocol.Telemetry()
 
     private data class Snapshot(
@@ -388,7 +404,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         var satellite = false
         findViewById<Button>(R.id.btnMapToggle).setOnClickListener {
             satellite = !satellite
-            map.setTileSource(if (satellite) org.osmdroid.tileprovider.tilesource.TileSourceFactory.USGS_SAT else org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
+            map.setTileSource(if (satellite) googleSat else org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
             lastMsg = if (satellite) "Mapa: satelite" else "Mapa: OSM"
             refreshStatus()
         }
