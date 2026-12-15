@@ -19,6 +19,7 @@ import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -81,6 +82,19 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var lastWifiCheckMs = 0L
     @Volatile
     private var lastWifiOk = false
+    @Volatile
+    private var missionActive = false
+    @Volatile
+    private var nextPhotoIdx = 0
+    @Volatile
+    private var nextWpIdx = 0
+    @Volatile
+    private var remainingPhotosCount = 0
+    @Volatile
+    private var remainingDistanceM = 0.0
+    @Volatile
+    private var remainingTimeS = 0.0
+    private var flightMode = false
     private val telemetry = DroneProtocol.Telemetry()
 
     private data class Snapshot(
@@ -202,6 +216,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         }
                         droneMarker?.position = GeoPoint(gps.lat, gps.lon)
                         map.invalidate()
+                        updateMissionProgress(gps.lat, gps.lon)
                         refreshStatus()
                     }
                 }
@@ -361,6 +376,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             lastMsg = "Conexao parada"
             refreshStatus()
         }
+        findViewById<Button>(R.id.btnFlightMode).setOnClickListener {
+            flightMode = !flightMode
+            applyFlightMode()
+        }
+
         findViewById<Button>(R.id.btnRTH).setOnClickListener {
             if (!link.isOpen) {
                 lastMsg = "Toque Conectar antes de acionar RTH"
@@ -605,6 +625,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             sendingMission = false
             runOnUiThread {
                 if (destroyed || isDestroyed) return@runOnUiThread
+                if (n > 0) {
+                    missionActive = true
+                    nextPhotoIdx = 0
+                    nextWpIdx = 0
+                    remainingPhotosCount = m.photoPoints.size
+                    missionSpeed = m.waypoints.firstOrNull()?.speed ?: (edSpeed.text.toString().toDoubleOrNull() ?: 5.0)
+                    lastMission = m
+                } else {
+                    missionActive = false
+                }
                 lastMsg = when {
                     n == m.waypoints.size -> "Missao enviada (${n} pts)"
                     n == 0 -> "Missao nao enviada (veja o log)"
@@ -624,6 +654,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         photoPointsOverlay?.let { map.overlays.remove(it) }
         photoPointsOverlay = null
         lastMission = null
+        missionActive = false
         map.invalidate()
     }
 
@@ -689,6 +720,58 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         return ok
     }
 
+    private fun updateMissionProgress(lat: Double, lon: Double) {
+        val m = lastMission ?: return
+        if (!missionActive) return
+        // Avanca o indice de fotos tiradas conforme o drone chega perto.
+        while (nextPhotoIdx < m.photoPoints.size) {
+            val (plat, plon) = m.photoPoints[nextPhotoIdx]
+            if (distanceM(lat, lon, plat, plon) <= 12.0) nextPhotoIdx++ else break
+        }
+        while (nextWpIdx < m.waypoints.size) {
+            val w = m.waypoints[nextWpIdx]
+            if (distanceM(lat, lon, w.lat, w.lon) <= 12.0) nextWpIdx++ else break
+        }
+        remainingPhotosCount = m.photoPoints.size - nextPhotoIdx
+        var rem = 0.0
+        if (nextWpIdx < m.waypoints.size) {
+            rem += distanceM(lat, lon, m.waypoints[nextWpIdx].lat, m.waypoints[nextWpIdx].lon)
+            for (i in nextWpIdx until m.waypoints.size - 1) {
+                rem += distanceM(m.waypoints[i].lat, m.waypoints[i].lon, m.waypoints[i + 1].lat, m.waypoints[i + 1].lon)
+            }
+        }
+        remainingDistanceM = rem
+        val spd = synchronized(telemetry) {
+            val s = telemetry.speedH
+            if (s != null && s > 0.5) s else (m.waypoints.firstOrNull()?.speed ?: missionSpeed)
+        }
+        remainingTimeS = rem / if (spd > 0.5) spd else 0.5
+    }
+
+    private fun applyFlightMode() {
+        val mapLp = map.layoutParams as LinearLayout.LayoutParams
+        val vidLp = videoView.layoutParams as LinearLayout.LayoutParams
+        val rows = listOf(R.id.rowInputs, R.id.rowButtons1, R.id.rowButtons2, R.id.rowButtons3)
+        if (flightMode) {
+            vidLp.weight = 4f
+            vidLp.height = 0
+            mapLp.weight = 1f
+            mapLp.height = 0
+            for (id in rows) findViewById<LinearLayout>(id).visibility = android.view.View.GONE
+            lastMsg = "Modo voo: camera grande, mapa pequeno"
+        } else {
+            vidLp.weight = 0f
+            vidLp.height = (120 * resources.displayMetrics.density).toInt()
+            mapLp.weight = 1f
+            mapLp.height = 0
+            for (id in rows) findViewById<LinearLayout>(id).visibility = android.view.View.VISIBLE
+            lastMsg = "Modo planejamento"
+        }
+        map.requestLayout()
+        videoView.requestLayout()
+        refreshStatus()
+    }
+
     private fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val r = 6371000.0
         val dLat = Math.toRadians(lat2 - lat1)
@@ -712,7 +795,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 telemetry.satellites?.toString() ?: "-"
             )
         }
-        tvStatus.text = "$wifi | $gps\n$t | $lastMsg"
+        val missionLine = if (missionActive) {
+            String.format(
+                Locale.US,
+                "\nMissao: fotos rest. %d | dist. rest. %.0fm | tempo ~%.1fmin | Vento: n/d",
+                remainingPhotosCount, remainingDistanceM, remainingTimeS / 60.0
+            )
+        } else ""
+        tvStatus.text = "$wifi | $gps\n$t | $lastMsg$missionLine"
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {

@@ -18,6 +18,7 @@
         android:textColor="#FFFFFF" />
 
     <LinearLayout
+        android:id="@+id/rowInputs"
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
@@ -71,6 +72,7 @@
         android:layout_height="120dp" />
 
     <LinearLayout
+        android:id="@+id/rowButtons1"
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
@@ -113,6 +115,7 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/rowButtons2"
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
@@ -155,6 +158,7 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/rowButtons3"
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
@@ -197,6 +201,7 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/rowButtons4"
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
@@ -204,6 +209,15 @@
         <Button
             android:id="@+id/btnRTH"
             android:text="RTH"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="46dp"
+            android:padding="0dp"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnFlightMode"
+            android:text="Modo Voo"
             android:layout_width="0dp"
             android:layout_weight="1"
             android:layout_height="46dp"
