@@ -2,6 +2,9 @@ package com.hy.dronecontrol
 
 import android.content.Context
 import android.graphics.Color
+import android.os.Environment
+import androidx.exifinterface.media.ExifInterface
+import java.io.File
 import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
@@ -64,6 +67,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var lastGps: Pair<Double, Double>? = null
     @Volatile
     private var lastGpsMs = 0L
+    @Volatile
+    private var lastDownloadedPhoto: String? = null
     @Volatile
     private var lastWifiCheckMs = 0L
     @Volatile
@@ -226,8 +231,48 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 return@setOnClickListener
             }
             link.sendPhoto()
+            val gpsAtShot = lastGps
+            val altAtShot = telemetry.altM
             lastMsg = "Foto pedida"
             refreshStatus()
+            Thread {
+                Thread.sleep(4000)
+                if (isDestroyed) return@Thread
+                val base = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                val dir = File(base ?: cacheDir, "DroneControl").apply { mkdirs() }
+                var file: File? = null
+                for (remote in listOf("/tmp/photo/", "/mnt/photo/")) {
+                    file = PhotoDownloader.downloadLatest(remote, dir, lastDownloadedPhoto)
+                    if (file != null) break
+                }
+                if (file != null) {
+                    lastDownloadedPhoto = file.name
+                    try {
+                        val exif = ExifInterface(file.absolutePath)
+                        if (gpsAtShot != null) exif.setLatLong(gpsAtShot.first, gpsAtShot.second)
+                        if (altAtShot != null) {
+                            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, "${altAtShot}/1")
+                            exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, if (altAtShot >= 0) "0" else "1")
+                        }
+                        exif.saveAttributes()
+                    } catch (e: Exception) {
+                        Logger.log("PHOTO", "geotag err: $e")
+                    }
+                    runOnUiThread {
+                        if (!isDestroyed) {
+                            lastMsg = "Foto salva: ${file.name}"
+                            refreshStatus()
+                        }
+                    }
+                } else {
+                    runOnUiThread {
+                        if (!isDestroyed) {
+                            lastMsg = "Foto pedida (sem download)"
+                            refreshStatus()
+                        }
+                    }
+                }
+            }.start()
         }
         findViewById<Button>(R.id.btnVidStart).setOnClickListener {
             if (!link.isOpen) {
