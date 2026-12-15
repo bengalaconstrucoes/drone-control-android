@@ -95,6 +95,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     @Volatile
     private var remainingTimeS = 0.0
     private var flightMode = false
+    private var missionSpeed = 5.0
     private val telemetry = DroneProtocol.Telemetry()
 
     private data class Snapshot(
