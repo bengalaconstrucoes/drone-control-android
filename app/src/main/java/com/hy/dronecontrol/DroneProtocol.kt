@@ -1,60 +1,84 @@
 package com.hy.dronecontrol
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-
 object DroneProtocol {
     const val DRONE_IP = "192.168.100.1"
     const val UDP_PORT = 19798
     const val TCP_PORT = 4646
-    const val MAGIC: Byte = 0x48
-    const val MAX_POINTS_PER_BATCH = 31
+    const val CMD_BIND_APP_UDP = 89
+    const val CMD_IMG_RC_CAPTURE = 97
+    const val MAX_WAYPOINTS = 31
 
-    const val PKT_REGULAR = 0
-    const val PKT_CTRL = 1
-    const val PKT_BODY_FOLLOW = 2
-    const val PKT_HAND_FOLLOW = 3
-
-    fun frame(body: ByteArray, pktType: Int = PKT_REGULAR, offset: Int = 4): ByteArray {
-        require(body.size <= 255)
-        val out = ByteArray(4 + body.size)
-        out[0] = MAGIC
-        out[1] = pktType.toByte()
-        out[2] = offset.toByte()
-        out[3] = body.size.toByte()
-        System.arraycopy(body, 0, out, 4, body.size)
-        return out
-    }
-
-    fun waypointBody(lat: Double, lon: Double, number: Int, altitude: Int, speed: Double, hover: Int = 0): ByteArray {
-        val latI = (lat * 1e7).toLong().toInt()
-        val lonI = (lon * 1e7).toLong().toInt()
-        val buf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(lonI)
-        buf.putInt(latI)
-        buf.putShort(number.coerceIn(0, 65535).toShort())
-        buf.putShort(altitude.coerceIn(0, 65535).toShort())
-        buf.putShort((speed * 10).toInt().coerceIn(0, 65535).toShort())
-        buf.putShort(hover.coerceIn(0, 65535).toShort())
-        return buf.array()
-    }
-
-    fun crc16Itu(data: ByteArray, crc: Int = 0): Int {
-        var c = crc
+    fun crc16Itu(data: ByteArray): Int {
+        var crc = 0
         for (b in data) {
-            c = c xor (b.toInt() and 0xFF shl 8)
-            repeat(8) {
-                c = if (c and 0x8000 != 0) ((c shl 1) xor 0x1021) and 0xFFFF else (c shl 1) and 0xFFFF
+            crc = crc xor (b.toInt() and 0xFF shl 8)
+            for (i in 0 until 8) {
+                crc = if (crc and 0x8000 != 0) (crc shl 1) xor 0x1021 else crc shl 1
+                crc = crc and 0xFFFF
             }
         }
-        return c
+        return crc
     }
 
-    fun cameraCommand(cmdNumber: Int, param: Int = 0): ByteArray {
-        val json = "{\"CMD\":$cmdNumber,\"PARAM\":$param}"
-        return json.toByteArray(Charsets.UTF_8)
+    fun frame(body: ByteArray, type: Int = 0): ByteArray {
+        val len = body.size
+        val hdr = byteArrayOf(0x48, type.toByte(), 4, len.toByte())
+        val crc = crc16Itu(body)
+        val crcBytes = byteArrayOf((crc and 0xFF).toByte(), ((crc shr 8) and 0xFF).toByte())
+        return hdr + body + crcBytes
     }
 
-    // CMD_IMG_RC_CAPTURE = 97 (index in CONFIG)
-    const val CMD_IMG_RC_CAPTURE = 97
+    // Layout provável dos 16 bytes do waypoint (confirmar com captura real).
+    fun waypointBody(lat: Double, lon: Double, idx: Int, alt: Int, speed: Double): ByteArray {
+        val latI = (lat * 1e7).toInt()
+        val lonI = (lon * 1e7).toInt()
+        val buf = ByteArray(16)
+        // lat (4 bytes LE)
+        buf[0] = (latI and 0xFF).toByte()
+        buf[1] = ((latI shr 8) and 0xFF).toByte()
+        buf[2] = ((latI shr 16) and 0xFF).toByte()
+        buf[3] = ((latI shr 24) and 0xFF).toByte()
+        // lon (4 bytes LE)
+        buf[4] = (lonI and 0xFF).toByte()
+        buf[5] = ((lonI shr 8) and 0xFF).toByte()
+        buf[6] = ((lonI shr 16) and 0xFF).toByte()
+        buf[7] = ((lonI shr 24) and 0xFF).toByte()
+        // alt (2 bytes LE)
+        buf[8] = (alt and 0xFF).toByte()
+        buf[9] = ((alt shr 8) and 0xFF).toByte()
+        // wait (2 bytes LE) = 0
+        buf[10] = 0
+        buf[11] = 0
+        // speed (2 bytes LE) x10
+        val sp = (speed * 10).toInt()
+        buf[12] = (sp and 0xFF).toByte()
+        buf[13] = ((sp shr 8) and 0xFF).toByte()
+        // reserved (2 bytes)
+        buf[14] = 0
+        buf[15] = 0
+        return buf
+    }
+
+    // Lote de waypoints: 4 bytes header (count + offset) + 16 bytes por ponto.
+    fun waypointBatch(points: List<Pair<Double, Double>>, startIdx: Int, alt: Int, speed: Double): ByteArray {
+        val buf = ByteArray(4 + points.size * 16)
+        buf[0] = (points.size and 0xFF).toByte()
+        buf[1] = ((startIdx shr 0) and 0xFF).toByte()
+        buf[2] = ((startIdx shr 8) and 0xFF).toByte()
+        buf[3] = 0
+        for (i in points.indices) {
+            val wb = waypointBody(points[i].first, points[i].second, startIdx + i, alt, speed)
+            System.arraycopy(wb, 0, buf, 4 + i * 16, 16)
+        }
+        return buf
+    }
+
+    fun cameraCommand(cmd: Int): ByteArray {
+        val buf = ByteArray(4)
+        buf[0] = (cmd and 0xFF).toByte()
+        buf[1] = 0
+        buf[2] = 0
+        buf[3] = 0
+        return buf
+    }
 }
