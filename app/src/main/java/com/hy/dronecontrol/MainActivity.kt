@@ -33,11 +33,13 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnMission).setOnClickListener {
             Thread {
-                runOnUiThread { tvStatus.text = "Enviando missao..." }
-                val pts = listOf(
+                runOnUiThread { tvStatus.text = "Gerando missao..." }
+                val poly = listOf(
                     Pair(-8.05, -34.90), Pair(-8.05, -34.89),
                     Pair(-8.06, -34.89), Pair(-8.06, -34.90)
                 )
+                val pts = MissionPlanner.plan(poly, 100.0, MissionPlanner.CAM_1080P, 0.75, 0.70, 5.0)
+                runOnUiThread { tvStatus.text = "Enviando ${pts.size} pontos..." }
                 link.sendWaypoints(pts, 100, 5.0)
                 runOnUiThread { tvStatus.text = "Missao enviada (${pts.size} pts)" }
             }.start()
