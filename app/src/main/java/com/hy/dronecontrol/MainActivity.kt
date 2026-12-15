@@ -1,6 +1,7 @@
 package com.hy.dronecontrol
 
 import android.os.Bundle
+import android.os.Environment
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.ArrayAdapter
@@ -13,6 +14,7 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import java.io.File
 
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val link = DroneLink()
@@ -27,6 +29,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var droneMarker: org.osmdroid.views.overlay.Marker? = null
     private val polyPoints = mutableListOf<GeoPoint>()
     private var polyOverlay: org.osmdroid.views.overlay.Polygon? = null
+    private var lastMission: List<Pair<Double, Double>> = emptyList()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
@@ -77,6 +80,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 } catch (e: Exception) { }
             }
         }
+        link.onProgress = { sent, total ->
+            runOnUiThread { tvStatus.text = "Enviando $sent/$total" }
+        }
         findViewById<Button>(R.id.btnConnect).setOnClickListener {
             link.open()
             tvStatus.text = "Conectado (UDP)"
@@ -101,6 +107,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 val spd = edSpeed.text.toString().toDoubleOrNull() ?: 5.0
                 val cam = when (spCam.selectedItemPosition) { 1 -> MissionPlanner.CAM_2K; 2 -> MissionPlanner.CAM_4K; else -> MissionPlanner.CAM_1080P }
                 val pts = MissionPlanner.plan(poly, alt, cam, ov, 0.70, spd)
+                lastMission = pts
                 runOnUiThread { tvStatus.text = "Enviando ${pts.size} pontos..." }
                 link.sendWaypoints(pts, alt.toInt(), spd, true)
                 runOnUiThread { tvStatus.text = "Missao enviada (${pts.size} pts)" }
@@ -115,6 +122,25 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 polyPoints.add(polyPoints.first())
                 updatePoly()
                 tvStatus.text = "Poligono fechado (${polyPoints.size} pts)"
+            }
+        }
+        findViewById<Button>(R.id.btnKml).setOnClickListener {
+            if (lastMission.isEmpty()) {
+                tvStatus.text = "Gere missao primeiro"
+                return@setOnClickListener
+            }
+            try {
+                val dir = getExternalFilesDir(null)
+                val f = File(dir, "missao.kml")
+                val sb = StringBuilder()
+                sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>M</name><Placemark><LineString><coordinates>")
+                val alt = edAlt.text.toString().toDoubleOrNull() ?: 100.0
+                for (p in lastMission) sb.append("%.7f,%.7f,%.0f ".format(p.second, p.first, alt))
+                sb.append("</coordinates></LineString></Placemark></Document></kml>")
+                f.writeText(sb.toString())
+                tvStatus.text = "KML salvo: ${f.absolutePath}"
+            } catch (e: Exception) {
+                tvStatus.text = "Erro KML: $e"
             }
         }
         findViewById<Button>(R.id.btnClear).setOnClickListener {

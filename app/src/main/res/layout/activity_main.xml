@@ -36,6 +36,7 @@
         <Button android:id="@+id/btnMission" android:text="Missao" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnPhoto" android:text="Foto" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnClosePoly" android:text="Fechar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <Button android:id="@+id/btnKml" android:text="KML" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/btnClear" android:text="Limpar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
     </LinearLayout>
 </LinearLayout>
