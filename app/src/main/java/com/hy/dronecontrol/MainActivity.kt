@@ -1,38 +1,39 @@
 package com.hy.dronecontrol
 
-import android.graphics.Color
 import android.os.Bundle
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import org.osmdroid.config.Configuration
-import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.MapEventsOverlay
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polygon
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val link = DroneLink()
     private lateinit var tvStatus: TextView
     private lateinit var map: MapView
-    private var droneMarker: Marker? = null
+    private lateinit var videoView: SurfaceView
+    private var videoDecoder: VideoDecoder? = null
+    private var droneMarker: org.osmdroid.views.overlay.Marker? = null
     private val polyPoints = mutableListOf<GeoPoint>()
-    private var polyOverlay: Polygon? = null
+    private var polyOverlay: org.osmdroid.views.overlay.Polygon? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
         setContentView(R.layout.activity_main)
         tvStatus = findViewById(R.id.status)
         map = findViewById(R.id.map)
+        videoView = findViewById(R.id.video)
+        videoView.holder.addCallback(this)
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
         val center = GeoPoint(-8.05, -34.90)
         map.controller.setZoom(15.0)
         map.controller.setCenter(center)
-        val receiver = object : MapEventsReceiver {
+        val receiver = object : org.osmdroid.events.MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
                 polyPoints.add(p)
                 updatePoly()
@@ -41,7 +42,7 @@ class MainActivity : AppCompatActivity() {
             }
             override fun longPressHelper(p: GeoPoint): Boolean = false
         }
-        map.overlays.add(MapEventsOverlay(receiver))
+        map.overlays.add(org.osmdroid.views.overlay.MapEventsOverlay(receiver))
         link.onPacket = { data ->
             if (data.size >= 8) {
                 try {
@@ -50,8 +51,8 @@ class MainActivity : AppCompatActivity() {
                     if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
                         runOnUiThread {
                             if (droneMarker == null) {
-                                droneMarker = Marker(map)
-                                droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                droneMarker = org.osmdroid.views.overlay.Marker(map)
+                                droneMarker?.setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
                                 droneMarker?.title = "Drone"
                                 map.overlays.add(droneMarker)
                             }
@@ -94,10 +95,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        videoDecoder = VideoDecoder(holder.surface)
+        videoDecoder?.start()
+    }
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+    override fun surfaceDestroyed(holder: SurfaceHolder) { videoDecoder?.stop() }
+
     private fun updatePoly() {
         if (polyOverlay != null) map.overlays.remove(polyOverlay)
         if (polyPoints.size >= 2) {
-            polyOverlay = Polygon(map)
+            polyOverlay = org.osmdroid.views.overlay.Polygon(map)
             polyOverlay?.points = ArrayList(polyPoints)
             polyOverlay?.fillColor = Color.argb(40, 0, 0, 255)
             polyOverlay?.strokeColor = Color.BLUE
