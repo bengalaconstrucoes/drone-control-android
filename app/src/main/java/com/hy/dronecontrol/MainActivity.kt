@@ -143,6 +143,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 tvStatus.text = "Erro KML: $e"
             }
         }
+        findViewById<Button>(R.id.btnStop).setOnClickListener {
+            link.close()
+            link.open()
+            tvStatus.text = "Conexao reiniciada"
+        }
         findViewById<Button>(R.id.btnClear).setOnClickListener {
             polyPoints.clear()
             if (polyOverlay != null) map.overlays.remove(polyOverlay)
