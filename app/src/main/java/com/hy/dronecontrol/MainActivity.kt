@@ -86,6 +86,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             link.sendPhoto()
             tvStatus.text = "Foto pedida"
         }
+        findViewById<Button>(R.id.btnClosePoly).setOnClickListener {
+            if (polyPoints.size >= 3 && polyPoints.first() != polyPoints.last()) {
+                polyPoints.add(polyPoints.first())
+                updatePoly()
+                tvStatus.text = "Poligono fechado (${polyPoints.size} pts)"
+            }
+        }
         findViewById<Button>(R.id.btnClear).setOnClickListener {
             polyPoints.clear()
             if (polyOverlay != null) map.overlays.remove(polyOverlay)
@@ -107,8 +114,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         if (polyPoints.size >= 2) {
             polyOverlay = org.osmdroid.views.overlay.Polygon(map)
             polyOverlay?.points = ArrayList(polyPoints)
-            polyOverlay?.fillColor = Color.argb(40, 0, 0, 255)
-            polyOverlay?.strokeColor = Color.BLUE
+            polyOverlay?.fillColor = android.graphics.Color.argb(40, 0, 0, 255)
+            polyOverlay?.strokeColor = android.graphics.Color.BLUE
             map.overlays.add(polyOverlay)
         }
         map.invalidate()
