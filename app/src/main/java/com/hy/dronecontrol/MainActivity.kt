@@ -455,10 +455,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun droneWifi(): Boolean {
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val lp = cm.getLinkProperties(cm.activeNetwork) ?: return false
-            val addr = lp.linkAddresses.any { it.address.hostAddress?.startsWith("192.168.100.") == true }
-            val gw = lp.routes.any { it.gateway?.hostAddress == DroneProtocol.DRONE_IP }
-            return addr || gw
+            val networks = cm.allNetworks
+            for (n in networks) {
+                val lp = cm.getLinkProperties(n) ?: continue
+                val addr = lp.linkAddresses.any { it.address.hostAddress?.startsWith("192.168.100.") == true }
+                val gw = lp.routes.any { it.gateway?.hostAddress == DroneProtocol.DRONE_IP }
+                if (addr || gw) return true
+            }
+            return false
         } catch (_: Exception) {
             return false
         }
