@@ -48,7 +48,6 @@ class DroneLink {
         socket?.send(pkt)
     }
 
-    // Envia waypoints um por vez, 20 ms entre pontos (como o app original).
     fun sendWaypoints(points: List<Pair<Double, Double>>, altitude: Int, speed: Double, photo: Boolean = true) {
         val total = points.size
         for (idx in points.indices) {
@@ -74,6 +73,32 @@ class DroneLink {
             sock.close()
         } catch (e: Exception) {
             Log.e("DroneLink", "photo err: $e")
+        }
+    }
+
+    fun startVideo() {
+        val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_START)
+        val pkt = DroneProtocol.frame(body)
+        try {
+            val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
+            sock.getOutputStream().write(pkt)
+            sock.getOutputStream().flush()
+            sock.close()
+        } catch (e: Exception) {
+            Log.e("DroneLink", "video start err: $e")
+        }
+    }
+
+    fun stopVideo() {
+        val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_VID_RC_STOP)
+        val pkt = DroneProtocol.frame(body)
+        try {
+            val sock = java.net.Socket(host, DroneProtocol.TCP_PORT)
+            sock.getOutputStream().write(pkt)
+            sock.getOutputStream().flush()
+            sock.close()
+        } catch (e: Exception) {
+            Log.e("DroneLink", "video stop err: $e")
         }
     }
 }
