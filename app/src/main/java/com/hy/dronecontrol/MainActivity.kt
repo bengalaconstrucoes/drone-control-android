@@ -49,8 +49,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var polyClosed = false
     private val routeOverlays = mutableListOf<Polyline>()
     private var lastMission: MissionPlanner.Mission? = null
+    @Volatile
     private var lastGps: Pair<Double, Double>? = null
+    @Volatile
+    private var lastGpsMs = 0L
     private var lastMsg = "Toque Conectar"
+    private val telemetry = DroneProtocol.Telemetry()
+
+    private data class Snapshot(
+        val lat: Double,
+        val lon: Double,
+        val alt: Double?,
+        val yaw: Double?,
+        val volt: Double?,
+        val sat: Int?
+    )
 
     private val handler = Handler(Looper.getMainLooper())
     private val statusTick = object : Runnable {
@@ -106,19 +119,34 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         map.overlays.add(MapEventsOverlay(receiver))
 
         link.onPacket = { data ->
-            val gps = decodeGps(data)
+            val gps = synchronized(telemetry) {
+                val updated = DroneProtocol.applyPacket(data, telemetry)
+                val lat = telemetry.lat
+                val lon = telemetry.lon
+                if (!updated || lat == null || lon == null) null
+                else Snapshot(lat, lon, telemetry.altM, telemetry.yawDeg, telemetry.voltage, telemetry.satellites)
+            }
             if (gps != null) {
-                lastGps = gps
-                runOnUiThread {
-                    if (droneMarker == null) {
-                        droneMarker = Marker(map)
-                        droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                        droneMarker?.title = "Drone"
-                        map.overlays.add(droneMarker)
+                val now = System.currentTimeMillis()
+                val prev = lastGps
+                // Ignora salto de GPS maior que 150 m em menos de 5 s (pacote corrompido).
+                val jump = prev != null && now - lastGpsMs < 5000 &&
+                    distanceM(prev.first, prev.second, gps.lat, gps.lon) > 150.0
+                if (!jump) {
+                    lastGps = Pair(gps.lat, gps.lon)
+                    lastGpsMs = now
+                    Logger.flight(gps.lat, gps.lon, gps.alt, gps.yaw, gps.volt, gps.sat)
+                    runOnUiThread {
+                        if (droneMarker == null) {
+                            droneMarker = Marker(map)
+                            droneMarker?.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                            droneMarker?.title = "Drone"
+                            map.overlays.add(droneMarker)
+                        }
+                        droneMarker?.position = GeoPoint(gps.lat, gps.lon)
+                        map.invalidate()
+                        refreshStatus()
                     }
-                    droneMarker?.position = GeoPoint(gps.first, gps.second)
-                    map.invalidate()
-                    refreshStatus()
                 }
             }
         }
@@ -140,6 +168,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 lastMsg = "Ja conectado"
             } else {
                 link.open()
+                if (link.isOpen) Logger.startFlight()
             }
             refreshStatus()
         }
@@ -171,7 +200,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             refreshStatus()
             Thread {
                 try {
-                    Thread.sleep(800)
+                    Thread.sleep(1200)
                 } catch (_: InterruptedException) {
                 }
                 runOnUiThread {
@@ -209,6 +238,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             videoDecoder?.stop()
             videoDecoder = null
             link.close()
+            Logger.stopFlight()
             lastMsg = "Conexao parada"
             refreshStatus()
         }
@@ -273,7 +303,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         refreshStatus()
         Thread {
             try {
-                val m = MissionPlanner.plan(poly, alt, cam, ovPct / 100.0, 0.70, spd)
+                val m = MissionPlanner.plan(poly, alt, cam, ovPct / 100.0, ovPct / 100.0, spd)
                 runOnUiThread { showMission(m) }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -285,8 +315,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun showMission(m: MissionPlanner.Mission) {
-        lastMission = m
         clearRoute()
+        lastMission = m
         for (l in m.lines) {
             val route = Polyline(map)
             route.setPoints(listOf(GeoPoint(l.lat1, l.lon1), GeoPoint(l.lat2, l.lon2)))
@@ -388,15 +418,38 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2)
+        return 2 * r * Math.asin(Math.sqrt(a))
+    }
+
     private fun refreshStatus() {
         val wifi = if (droneWifi()) "WiFi drone OK" else "WiFi drone: sem conexao"
         val gps = lastGps?.let { String.format(Locale.US, "Drone %.6f, %.6f", it.first, it.second) }
             ?: "GPS drone: sem fix"
-        tvStatus.text = "$wifi | $gps\n$lastMsg"
+        val t = synchronized(telemetry) {
+            String.format(
+                Locale.US, "Alt %s | Rumo %s | Bat %s | Sat %s",
+                telemetry.altM?.let { String.format(Locale.US, "%.0fm", it) } ?: "-",
+                telemetry.yawDeg?.let { String.format(Locale.US, "%.0f", it) } ?: "-",
+                telemetry.voltage?.let { String.format(Locale.US, "%.1fV", it) } ?: "-",
+                telemetry.satellites?.toString() ?: "-"
+            )
+        }
+        tvStatus.text = "$wifi | $gps\n$t | $lastMsg"
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         surface = holder.surface
+        if (videoWanted && videoDecoder == null) {
+            videoDecoder = VideoDecoder(surface!!)
+            videoDecoder?.start()
+        }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
@@ -426,32 +479,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         videoDecoder?.stop()
         videoDecoder = null
         link.close()
-    }
-
-    private fun readInt32LE(data: ByteArray, off: Int): Int {
-        if (off + 4 > data.size) return 0
-        return (data[off].toInt() and 0xFF) or
-            ((data[off + 1].toInt() and 0xFF) shl 8) or
-            ((data[off + 2].toInt() and 0xFF) shl 16) or
-            ((data[off + 3].toInt() and 0xFF) shl 24)
-    }
-
-    // Pacotes de telemetria: magic 0x58, tipo em data[1], tamanho em data[2],
-    // corpo em data[3..]. Tipo 140 (0x8C) e 157 (0x9D) trazem GPS.
-    // Lat/lon em data[3] e data[7] (int32 LE, x1e7).
-    private fun decodeGps(data: ByteArray): Pair<Double, Double>? {
-        if (data.size < 11) return null
-        if ((data[0].toInt() and 0xFF) != 0x58) return null
-        val type = data[1].toInt() and 0xFF
-        if (type != 140 && type != 157) return null
-        val size = data[2].toInt() and 0xFF
-        if (size < 8 || data.size < 3 + size) return null
-        val lat = readInt32LE(data, 3) / 1e7
-        val lon = readInt32LE(data, 7) / 1e7
-        if (lat in -90.0..90.0 && lon in -180.0..180.0 && (lat != 0.0 || lon != 0.0)) {
-            return Pair(lat, lon)
-        }
-        return null
+        Logger.stopFlight()
     }
 
     private fun updatePoly() {

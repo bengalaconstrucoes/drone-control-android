@@ -137,8 +137,8 @@ object MissionPlanner {
         val shot = max(1.0, groundW * (1.0 - overlapFront))
 
         val ys = rotated.map { it.second }
-        var y = ys.minOrNull()!! + gap / 2.0
-        val ymax = ys.maxOrNull()!!
+        var y = (ys.minOrNull() ?: 0.0) + gap / 2.0
+        val ymax = ys.maxOrNull() ?: y
 
         val lines = mutableListOf<Pair<Pair<Double, Double>, Pair<Double, Double>>>()
         val waypoints = mutableListOf<Pair<Double, Double>>()

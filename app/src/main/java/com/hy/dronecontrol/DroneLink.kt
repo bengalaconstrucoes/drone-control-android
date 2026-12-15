@@ -72,6 +72,10 @@ class DroneLink {
         } catch (_: Exception) {
         }
         socket = null
+        try {
+            recvThread?.join(1000)
+        } catch (_: InterruptedException) {
+        }
         recvThread = null
         onStatus?.invoke("Desconectado")
     }
