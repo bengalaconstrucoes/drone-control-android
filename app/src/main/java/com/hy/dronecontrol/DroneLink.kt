@@ -33,10 +33,26 @@ class DroneLink {
 
     fun open() {
         if (socket != null) return
-        socket = DatagramSocket()
+        try {
+            val s = DatagramSocket(null)
+            s.reuseAddress = true
+            s.bind(java.net.InetSocketAddress(9961))
+            socket = s
+        } catch (e: Exception) {
+            Logger.log("UDP", "bind 9961 err: $e; fallback")
+            socket = DatagramSocket()
+        }
         socket?.soTimeout = 1000
         running = true
         thread.start()
+        // register app UDP with drone
+        try {
+            val body = DroneProtocol.cameraCommand(DroneProtocol.CMD_BIND_APP_UDP)
+            sendRaw(DroneProtocol.frame(body, 0, false))
+            Logger.log("UDP", "bind app sent")
+        } catch (e: Exception) {
+            Logger.log("UDP", "bind app err: $e")
+        }
     }
 
     fun close() {
