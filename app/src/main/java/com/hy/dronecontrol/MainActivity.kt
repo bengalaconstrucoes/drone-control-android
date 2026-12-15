@@ -474,6 +474,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(statusTick)
         super.onDestroy()
         videoWanted = false
         videoDecoder?.stop()
