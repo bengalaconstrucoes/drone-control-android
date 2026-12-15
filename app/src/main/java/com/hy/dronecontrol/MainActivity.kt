@@ -56,11 +56,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var lastMsg = "Toque Conectar"
     @Volatile
     private var destroyed = false
+    @Volatile
     private var generatingMission = false
+    @Volatile
+    private var sendingMission = false
     @Volatile
     private var lastGps: Pair<Double, Double>? = null
     @Volatile
     private var lastGpsMs = 0L
+    @Volatile
+    private var lastWifiCheckMs = 0L
+    @Volatile
+    private var lastWifiOk = false
     private val telemetry = DroneProtocol.Telemetry()
 
     private data class Snapshot(
@@ -388,11 +395,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun sendMission(m: MissionPlanner.Mission) {
+        if (sendingMission) {
+            lastMsg = "Enviando missao..."
+            refreshStatus()
+            return
+        }
         if (!link.isOpen) {
             lastMsg = "Toque Conectar antes de enviar"
             refreshStatus()
             return
         }
+        sendingMission = true
         Thread {
             if (isDestroyed) return@Thread
             val n = link.sendWaypoints(m.waypoints)
@@ -400,6 +413,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 if (isDestroyed) return@runOnUiThread
                 lastMsg = if (n == m.waypoints.size) "Missao enviada (${n} pts)"
                 else "Envio interrompido ($n/${m.waypoints.size})"
+                sendingMission = false
                 refreshStatus()
             }
         }.start()
@@ -453,19 +467,25 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun droneWifi(): Boolean {
-        try {
+        val now = System.currentTimeMillis()
+        if (now - lastWifiCheckMs < 2000) return lastWifiOk
+        lastWifiCheckMs = now
+        val ok = try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val networks = cm.allNetworks
+            var found = false
             for (n in networks) {
                 val lp = cm.getLinkProperties(n) ?: continue
                 val addr = lp.linkAddresses.any { it.address.hostAddress?.startsWith("192.168.100.") == true }
                 val gw = lp.routes.any { it.gateway?.hostAddress == DroneProtocol.DRONE_IP }
-                if (addr || gw) return true
+                if (addr || gw) { found = true; break }
             }
-            return false
+            found
         } catch (_: Exception) {
-            return false
+            false
         }
+        lastWifiOk = ok
+        return ok
     }
 
     private fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -495,9 +515,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        surface = holder.surface
+        val s = holder.surface ?: return
+        surface = s
         if (videoWanted && videoDecoder == null) {
-            videoDecoder = VideoDecoder(surface!!)
+            videoDecoder = VideoDecoder(s)
             videoDecoder?.start()
         }
     }

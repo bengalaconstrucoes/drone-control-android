@@ -86,22 +86,29 @@ class VideoDecoder(private val surface: Surface) {
         s.connect(InetSocketAddress(DroneProtocol.DRONE_IP, DroneProtocol.TCP_PORT), 3000)
         val input = s.getInputStream()
         val buf = ByteArray(65536)
+        var pending: ByteArray? = null
         Logger.log("VID", "conectado $mime")
         while (running) {
             val n = input.read(buf)
             if (n <= 0) break
-            val idx = c.dequeueInputBuffer(10000)
-            if (idx >= 0) {
+            val chunk = if (pending == null) buf.copyOf(n) else pending!! + buf.copyOf(n)
+            pending = null
+            var pos = 0
+            while (pos < chunk.size && running) {
+                val idx = c.dequeueInputBuffer(10000)
+                if (idx < 0) break
                 val ib = c.getInputBuffer(idx)
                 if (ib != null) {
                     ib.clear()
-                    val len = minOf(n, ib.remaining())
-                    if (len > 0) ib.put(buf, 0, len)
+                    val len = minOf(chunk.size - pos, ib.remaining())
+                    if (len > 0) ib.put(chunk, pos, len)
                     c.queueInputBuffer(idx, 0, len, 0, 0)
+                    pos += len
                 } else {
                     c.queueInputBuffer(idx, 0, 0, 0, 0)
                 }
             }
+            if (pos < chunk.size) pending = chunk.copyOfRange(pos, chunk.size)
             val info = MediaCodec.BufferInfo()
             var outIdx = c.dequeueOutputBuffer(info, 0)
             while (outIdx >= 0) {

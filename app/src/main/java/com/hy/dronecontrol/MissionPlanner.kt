@@ -59,7 +59,7 @@ object MissionPlanner {
     private fun metersPerDeg(lat: Double): Pair<Double, Double> {
         val my = 111132.92 - 559.82 * cos(2.0 * Math.toRadians(lat))
         val mx = 111412.84 * cos(Math.toRadians(lat))
-        return Pair(my, mx)
+        return Pair(if (kotlin.math.abs(my) < 1e-9) 1e-9 else my, if (kotlin.math.abs(mx) < 1e-9) 1e-9 else mx)
     }
 
     private fun rotate(points: List<Pair<Double, Double>>, angle: Double): List<Pair<Double, Double>> {
@@ -157,7 +157,7 @@ object MissionPlanner {
                 flip = !flip
                 val length = hypot(b.first - a.first, b.second - a.second)
                 distance += length
-                val steps = max(1, floor(length / shot).toInt())
+                val steps = max(1, min(10000, floor(length / shot).toInt()))
                 for (i in 0..steps) {
                     val t = i.toDouble() / steps
                     waypoints.add(Pair(a.first + (b.first - a.first) * t, a.second + (b.second - a.second) * t))

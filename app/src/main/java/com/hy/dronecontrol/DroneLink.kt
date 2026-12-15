@@ -33,6 +33,7 @@ class DroneLink {
             Logger.log("UDP", "bind 9961 falhou: $e")
             onStatus?.invoke("Erro: bind 9961 falhou")
             try { s?.close() } catch (_: Exception) { }
+            s = null
             return
         }
         val ds = s ?: return
@@ -112,6 +113,7 @@ class DroneLink {
                 // timeout normal
             } catch (e: Exception) {
                 if (isOpen) Logger.log("UDP", "recv err: $e")
+                try { s.close() } catch (_: Exception) { }
                 break
             }
         }
@@ -176,7 +178,14 @@ class DroneLink {
         return sent
     }
 
+    @Volatile private var cameraBusy = false
+
     private fun sendCameraCommand(cmd: Int, name: String) {
+        if (cameraBusy) {
+            Logger.log("TCP", "$name ignorado: comando de camera em andamento")
+            return
+        }
+        cameraBusy = true
         Thread({
             var sock: Socket? = null
             try {
@@ -194,6 +203,7 @@ class DroneLink {
                     sock?.close()
                 } catch (_: Exception) {
                 }
+                cameraBusy = false
             }
         }, "tcp-$cmd").apply {
             isDaemon = true
