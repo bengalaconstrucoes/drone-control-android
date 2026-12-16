@@ -23,6 +23,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.Toast
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -94,6 +95,19 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var lastWifiOk = false
     @Volatile
     private var missionActive = false
+    private var lowBatteryRthTriggered = false
+    // Foto por temporizador manual (independente de missao).
+    private var timerPhotoEnabled = false
+    private var timerPhotoIntervalMs = 5000L
+    private val timerPhotoHandler = Handler(Looper.getMainLooper())
+    private val timerPhotoRunnable = object : Runnable {
+        override fun run() {
+            if (timerPhotoEnabled && link.isOpen) {
+                requestPhoto(false)
+            }
+            if (timerPhotoEnabled) timerPhotoHandler.postDelayed(this, timerPhotoIntervalMs)
+        }
+    }
     @Volatile
     private var nextPhotoIdx = 0
     @Volatile
@@ -348,6 +362,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         droneMarker?.position = GeoPoint(gps.lat, gps.lon)
                         map.invalidate()
                         updateMissionProgress(gps.lat, gps.lon)
+                        // RTH automatico em bateria baixa (uma vez por missao).
+                        if (missionActive && !lowBatteryRthTriggered) {
+                            val v = gps.volt
+                            if (v != null && v > 0.0 && v < 6.5) {
+                                lowBatteryRthTriggered = true
+                                Logger.log("RTH", "bateria baixa (${v}V): RTH automatico")
+                                Toast.makeText(this, "Bateria baixa: RTH automatico", Toast.LENGTH_LONG).show()
+                                link.sendRTH()
+                                missionActive = false
+                            }
+                        }
                         refreshStatus()
                     }
                 } else {
@@ -424,6 +449,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         findViewById<Button>(R.id.btnPhoto).setOnClickListener {
             requestPhoto(false)
+        }
+        findViewById<Button>(R.id.btnPhoto).setOnLongClickListener {
+            timerPhotoEnabled = !timerPhotoEnabled
+            if (timerPhotoEnabled) {
+                Toast.makeText(this, "Foto por timer ligada (${timerPhotoIntervalMs / 1000}s)", Toast.LENGTH_SHORT).show()
+                timerPhotoHandler.postDelayed(timerPhotoRunnable, timerPhotoIntervalMs)
+            } else {
+                timerPhotoHandler.removeCallbacks(timerPhotoRunnable)
+                Toast.makeText(this, "Foto por timer desligada", Toast.LENGTH_SHORT).show()
+            }
+            true
         }
         findViewById<Button>(R.id.btnVidStart).setOnClickListener {
             if (!link.isOpen) {
@@ -913,6 +949,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun showMission(m: MissionPlanner.Mission) {
+        if (m.waypoints.size > DroneProtocol.MAX_WAYPOINT_INDEX + 1) {
+            lastMsg = "Area grande demais (${m.waypoints.size} pts); reduza a area"
+            Toast.makeText(this, lastMsg, Toast.LENGTH_LONG).show()
+            refreshStatus()
+            return
+        }
         clearRoute()
         lastMission = m
         for (l in m.lines) {
@@ -1011,6 +1053,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     missionSpeed = m.waypoints.firstOrNull()?.speed ?: (edSpeed.text.toString().toDoubleOrNull() ?: 5.0)
                     lastMission = m
                     lastAutoPhotoTriggered = -1
+                    lowBatteryRthTriggered = false
                     homeLat = lastGps?.first
                     homeLon = lastGps?.second
                 } else {
@@ -1043,6 +1086,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         remainingDistanceM = 0.0
         remainingTimeS = 0.0
         lastAutoPhotoTriggered = -1
+        lowBatteryRthTriggered = false
         map.invalidate()
     }
 
@@ -1211,7 +1255,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             text = if (connected) "Conectado" else if (link.isOpen) "Conectando..." else "Conectar"
         }
         findViewById<Button>(R.id.btnMission).isEnabled =
-            hasEnoughArea && !generatingMission && !sendingMission
+            !generatingMission && !sendingMission
         findViewById<Button>(R.id.btnClosePoly).isEnabled = hasEnoughArea && !polyClosed
         findViewById<Button>(R.id.btnUndo).isEnabled = hasArea
         findViewById<Button>(R.id.btnClear).isEnabled = hasArea || routeOverlays.isNotEmpty()
@@ -1306,6 +1350,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun onDestroy() {
         Logger.log("APP", "onDestroy | ${link.statsLine()}")
         destroyed = true
+        timerPhotoEnabled = false
+        timerPhotoHandler.removeCallbacksAndMessages(null)
         handler.removeCallbacksAndMessages(null)
         link.onPacket = null
         link.onStatus = null
