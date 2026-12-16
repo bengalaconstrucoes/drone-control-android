@@ -230,13 +230,17 @@ object Logger {
                 w.newLine()
                 w.flush()
                 writesSinceCheck++
-                if (writesSinceCheck >= 200) {
-                    writesSinceCheck = 0
-                    rotateIfNeeded()
-                }
+                maybeRotate()
             } catch (e: Throwable) {
                 Log.e(TAG, "write err: $e")
             }
+        }
+    }
+
+    private fun maybeRotate() {
+        if (writesSinceCheck >= 200) {
+            writesSinceCheck = 0
+            rotateIfNeeded()
         }
     }
 
