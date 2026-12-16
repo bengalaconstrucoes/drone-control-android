@@ -98,6 +98,28 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var remainingTimeS = 0.0
     private var flightMode = false
     private var missionSpeed = 5.0
+    private var mapMode = 0 // 0 OSM, 1 satelite, 2 OpenAerialMap
+    private var photoInProgress = false
+    private var autoPhotoEnabled = true
+    private var lastAutoPhotoTriggered = -1
+    private var homeLat: Double? = null
+    private var homeLon: Double? = null
+
+    private val openAerial by lazy {
+        object : org.osmdroid.tileprovider.tilesource.XYTileSource(
+            "OpenAerial", 0, 19, 256, ".png",
+            arrayOf("https://global.imagery.hotosm.org")
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                return String.format(
+                    "https://global.imagery.hotosm.org/%d/%d/%d.png",
+                    org.osmdroid.util.MapTileIndex.getZoom(pMapTileIndex),
+                    org.osmdroid.util.MapTileIndex.getX(pMapTileIndex),
+                    org.osmdroid.util.MapTileIndex.getY(pMapTileIndex)
+                )
+            }
+        }
+    }
 
     private val googleSat by lazy {
         object : org.osmdroid.tileprovider.tilesource.XYTileSource(
@@ -296,53 +318,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             generateMission()
         }
         findViewById<Button>(R.id.btnPhoto).setOnClickListener {
-            if (!link.isOpen) {
-                lastMsg = "Toque Conectar antes de pedir foto"
-                refreshStatus()
-                return@setOnClickListener
-            }
-            val shot = captureShot()
-            link.sendPhoto()
-            lastMsg = "Foto pedida..."
-            refreshStatus()
-            Thread({
-                val base = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-                val dir = File(base ?: cacheDir, "DroneControl").apply { mkdirs() }
-                val exclude = lastDownloadedPhoto?.let { setOf(it) } ?: emptySet()
-                val dl = PhotoDownloader.waitForNewPhoto(
-                    remoteDirs = listOf("/tmp/photo/", "/mnt/photo/"),
-                    localDir = dir,
-                    minTimeMs = shot.timeMs,
-                    excludeNames = exclude,
-                    timeoutMs = 30000L,
-                    pollMs = 1000L
-                )
-                if (dl != null) {
-                    if (!destroyed) lastDownloadedPhoto = dl.remoteName
-                    try {
-                        geotag(dl.file, shot)
-                    } catch (e: Exception) {
-                        Logger.log("PHOTO", "geotag err: $e")
-                    }
-                    runOnUiThread {
-                        if (!destroyed && !isDestroyed) {
-                            lastMsg = "Foto salva: ${dl.file.name}"
-                            refreshStatus()
-                        }
-                    }
-                } else {
-                    Logger.log("PHOTO", "nenhuma foto nova encontrada via FTP")
-                    runOnUiThread {
-                        if (!destroyed && !isDestroyed) {
-                            lastMsg = "Foto pedida (sem foto nova)"
-                            refreshStatus()
-                        }
-                    }
-                }
-            }, "photo-dl").apply {
-                isDaemon = true
-                start()
-            }
+            requestPhoto(false)
         }
         findViewById<Button>(R.id.btnVidStart).setOnClickListener {
             if (!link.isOpen) {
@@ -410,12 +386,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             applyFlightMode()
         }
 
-        var satellite = false
         findViewById<Button>(R.id.btnMapToggle).setOnClickListener {
-            satellite = !satellite
-            map.setTileSource(if (satellite) googleSat else org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
-            findViewById<Button>(R.id.btnMapToggle).text = if (satellite) "Satelite" else "Mapa"
-            lastMsg = if (satellite) "Mapa: satelite" else "Mapa: OSM"
+            mapMode = (mapMode + 1) % 3
+            val (src, label) = when (mapMode) {
+                1 -> Pair(googleSat, "Satelite")
+                2 -> Pair(openAerial, "Aereo")
+                else -> Pair(org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK, "Mapa")
+            }
+            map.setTileSource(src)
+            findViewById<Button>(R.id.btnMapToggle).text = label
+            lastMsg = "Mapa: $label"
             refreshStatus()
         }
 
@@ -467,6 +447,69 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 lastMsg = "Sem GPS do drone"
             }
             refreshStatus()
+        }
+    }
+
+    private fun requestPhoto(auto: Boolean) {
+        if (!link.isOpen) {
+            if (!auto) {
+                lastMsg = "Toque Conectar antes de pedir foto"
+                refreshStatus()
+            }
+            return
+        }
+        if (photoInProgress) {
+            if (!auto) {
+                lastMsg = "Foto em andamento..."
+                refreshStatus()
+            }
+            return
+        }
+        photoInProgress = true
+        val shot = captureShot()
+        link.sendPhoto()
+        if (!auto) {
+            lastMsg = "Foto pedida..."
+            refreshStatus()
+        }
+        Thread({
+            val base = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+            val dir = File(base ?: cacheDir, "DroneControl").apply { mkdirs() }
+            val exclude = lastDownloadedPhoto?.let { setOf(it) } ?: emptySet()
+            val dl = PhotoDownloader.waitForNewPhoto(
+                remoteDirs = listOf("/tmp/photo/", "/mnt/photo/"),
+                localDir = dir,
+                minTimeMs = shot.timeMs,
+                excludeNames = exclude,
+                timeoutMs = 30000L,
+                pollMs = 1000L
+            )
+            if (dl != null) {
+                if (!destroyed) lastDownloadedPhoto = dl.remoteName
+                try {
+                    geotag(dl.file, shot)
+                } catch (e: Exception) {
+                    Logger.log("PHOTO", "geotag err: $e")
+                }
+                runOnUiThread {
+                    if (!destroyed && !isDestroyed) {
+                        lastMsg = if (auto) "Foto auto: ${dl.file.name}" else "Foto salva: ${dl.file.name}"
+                        refreshStatus()
+                    }
+                }
+            } else {
+                Logger.log("PHOTO", "nenhuma foto nova encontrada via FTP")
+                runOnUiThread {
+                    if (!destroyed && !isDestroyed) {
+                        lastMsg = "Foto pedida (sem foto nova)"
+                        refreshStatus()
+                    }
+                }
+            }
+            photoInProgress = false
+        }, "photo-dl").apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -672,6 +715,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     remainingPhotosCount = m.photoPoints.size
                     missionSpeed = m.waypoints.firstOrNull()?.speed ?: (edSpeed.text.toString().toDoubleOrNull() ?: 5.0)
                     lastMission = m
+                    lastAutoPhotoTriggered = -1
+                    homeLat = lastGps?.first
+                    homeLon = lastGps?.second
                 } else {
                     missionActive = false
                 }
@@ -764,9 +810,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val m = lastMission ?: return
         if (!missionActive) return
         // Avanca o indice de fotos tiradas conforme o drone chega perto.
+        val prevPhotoIdx = nextPhotoIdx
         while (nextPhotoIdx < m.photoPoints.size) {
             val (plat, plon) = m.photoPoints[nextPhotoIdx]
             if (distanceM(lat, lon, plat, plon) <= 12.0) nextPhotoIdx++ else break
+        }
+        if (autoPhotoEnabled && missionActive && nextPhotoIdx > prevPhotoIdx && nextPhotoIdx - 1 > lastAutoPhotoTriggered) {
+            lastAutoPhotoTriggered = nextPhotoIdx - 1
+            requestPhoto(true)
         }
         while (nextWpIdx < m.waypoints.size) {
             val w = m.waypoints[nextWpIdx]
@@ -891,11 +942,15 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val missionLine = if (missionActive) {
             String.format(
                 Locale.US,
-                "\nMissao: fotos rest. %d | dist. rest. %.0fm | tempo ~%.1fmin | Vento: n/d",
+                "\nMissao: fotos rest. %d | dist. rest. %.0fm | tempo ~%.1fmin",
                 remainingPhotosCount, remainingDistanceM, remainingTimeS / 60.0
             )
         } else ""
-        tvStatus.text = "$wifi | $gps\n$t | $lastMsg$missionLine"
+        val battWarn = synchronized(telemetry) {
+            val v = telemetry.voltage
+            if (v != null && v > 0.0 && v < 7.0) " | Bateria baixa" else ""
+        }
+        tvStatus.text = "$wifi | $gps\n$t$battWarn | $lastMsg$missionLine"
         findViewById<TextView>(R.id.hud).text = tvStatus.text
         updateButtons()
     }
