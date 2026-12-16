@@ -80,6 +80,7 @@ class VideoDecoder(private val surface: Surface) {
         codec = c
         c.configure(format, surface, null, 0)
         c.start()
+        Logger.log("VID", "decoder $mime configurado (1280x720)")
 
         val s = Socket()
         socket = s
@@ -87,10 +88,17 @@ class VideoDecoder(private val surface: Surface) {
         val input = s.getInputStream()
         val buf = ByteArray(65536)
         var pending: ByteArray? = null
-        Logger.log("VID", "conectado $mime")
+        var bytes = 0L
+        var frames = 0L
+        var lastStats = System.currentTimeMillis()
+        Logger.log("VID", "conectado $mime em ${DroneProtocol.DRONE_IP}:${DroneProtocol.TCP_PORT}")
         while (running) {
             val n = input.read(buf)
-            if (n <= 0) break
+            if (n <= 0) {
+                Logger.warn("VID", "stream encerrado $mime (bytes=$bytes frames=$frames)")
+                break
+            }
+            bytes += n
             val chunk = if (pending == null) buf.copyOf(n) else pending!! + buf.copyOf(n)
             pending = null
             var pos = 0
@@ -113,7 +121,14 @@ class VideoDecoder(private val surface: Surface) {
             var outIdx = c.dequeueOutputBuffer(info, 0)
             while (outIdx >= 0) {
                 c.releaseOutputBuffer(outIdx, true)
+                frames++
                 outIdx = c.dequeueOutputBuffer(info, 0)
+            }
+            if (frames == 1L) Logger.log("VID", "primeiro frame decodificado ($mime)")
+            val now = System.currentTimeMillis()
+            if (now - lastStats >= 5000L) {
+                lastStats = now
+                Logger.log("VID", "stream $mime: ${bytes / 1024} KB, $frames frames")
             }
         }
     }

@@ -24,8 +24,15 @@ class DroneLink {
     @Volatile private var watchdogThread: Thread? = null
     @Volatile private var lastPacketMs = 0L
     private val sendLock = Any()
-    private val hexCount = ConcurrentHashMap<Int, Int>()
     private val cameraLock = Any()
+
+    // Estatisticas para diagnostico (heartbeat e pacote de logs).
+    private val typeCounts = ConcurrentHashMap<Int, Int>()
+    @Volatile private var totalPackets = 0L
+    @Volatile private var totalBytes = 0L
+    @Volatile private var crcErrors = 0L
+    @Volatile private var sendErrors = 0L
+    @Volatile private var signalLost = false
 
     @Volatile private var rthThread: Thread? = null
     @Volatile private var rthActive = false
@@ -62,17 +69,31 @@ class DroneLink {
         hasTelemetry = false
         isOpen = true
         lastPacketMs = 0L
+        totalPackets = 0L
+        totalBytes = 0L
+        crcErrors = 0L
+        sendErrors = 0L
+        signalLost = false
+        typeCounts.clear()
         recvThread = Thread({ receiveLoop(ds) }, "udp-rx").apply {
             isDaemon = true
             start()
         }
         watchdogThread = Thread({
+            var lastStats = System.currentTimeMillis()
             while (isOpen) {
-                try { Thread.sleep(5000) } catch (_: InterruptedException) { break }
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                 if (!isOpen) break
+                val now = System.currentTimeMillis()
                 val lp = lastPacketMs
-                if (lp > 0 && System.currentTimeMillis() - lp > 12000) {
+                if (lp > 0 && now - lp > 12000 && !signalLost) {
+                    signalLost = true
+                    Logger.warn("SINAL", "sem pacotes do drone ha ${(now - lp) / 1000}s")
                     onStatus?.invoke("Sem sinal do drone")
+                }
+                if (now - lastStats >= 30000) {
+                    lastStats = now
+                    Logger.log("LINK", statsLine())
                 }
             }
         }, "udp-watchdog").apply {
@@ -80,6 +101,7 @@ class DroneLink {
             start()
         }
         val localPort = ds.localPort
+        Logger.log("LINK", "UDP aberto na porta $localPort (drone ${DroneProtocol.DRONE_IP}:${DroneProtocol.UDP_PORT})")
         onStatus?.invoke("UDP aberto (porta $localPort), aguardando drone")
         Thread({
             try {
@@ -100,6 +122,7 @@ class DroneLink {
     @Synchronized
     fun close() {
         if (!isOpen && socket == null) return
+        Logger.log("LINK", "fechando conexao: ${statsLine()}")
         isOpen = false
         hasTelemetry = false
         try {
@@ -136,6 +159,13 @@ class DroneLink {
                 s.receive(pkt)
                 val data = buf.copyOf(pkt.length)
                 lastPacketMs = System.currentTimeMillis()
+                totalPackets++
+                totalBytes += data.size
+                if (signalLost) {
+                    signalLost = false
+                    Logger.log("SINAL", "pacotes voltaram (${data.size} bytes)")
+                    onStatus?.invoke("Sinal restabelecido")
+                }
                 val wasConnected = hasTelemetry
                 hasTelemetry = true
                 if (!wasConnected) onStatus?.invoke("Drone conectado")
@@ -160,12 +190,31 @@ class DroneLink {
 
     private fun logPacket(data: ByteArray) {
         val type = if (data.size > 1) data[1].toInt() and 0xFF else -1
-        val n = hexCount.merge(type, 1, Int::plus) ?: 1
+        val n = typeCounts.merge(type, 1, Int::plus) ?: 1
         if (n <= 3) {
             Logger.log("UDP", "recv ${data.size} bytes type=$type ${Logger.hexString(data)}")
         } else if (n % 500 == 0) {
             Logger.log("UDP", "recv type=$type total=$n")
         }
+    }
+
+    /** Resumo de rede/telemetria para heartbeat, tela de logs e fechamento. */
+    fun statsLine(): String {
+        val lp = lastPacketMs
+        val age = if (lp > 0) "${(System.currentTimeMillis() - lp) / 1000}s" else "-"
+        val types = typeCounts.entries.sortedByDescending { it.value }.take(8)
+            .joinToString(",") { "${it.key}:${it.value}" }
+        return "rx=${totalPackets} bytes=${totalBytes} tipos=[$types] crcRuins=$crcErrors " +
+            "envioFalhas=$sendErrors sinal=${if (signalLost) "perdido" else "ok"} ultimoPacote=$age"
+    }
+
+    fun reportCrcErrors(n: Int) {
+        if (n > 0) crcErrors += n
+    }
+
+    fun lastPacketAgeMs(): Long {
+        val lp = lastPacketMs
+        return if (lp > 0) System.currentTimeMillis() - lp else -1
     }
 
     fun sendRaw(data: ByteArray): Boolean {
@@ -183,7 +232,8 @@ class DroneLink {
                 }
                 true
             } catch (e: Exception) {
-                Logger.log("UDP", "send err: $e")
+                sendErrors++
+                Logger.logLimited("udp-send-err", "UDP", "send err: $e", 3000)
                 false
             }
         }
@@ -224,6 +274,12 @@ class DroneLink {
             }
         }
         val batches = (total + DroneProtocol.MAX_WAYPOINTS - 1) / DroneProtocol.MAX_WAYPOINTS
+        val first = points.first()
+        Logger.log(
+            "WP",
+            "envio inicio: $total pontos, alt=${first.alt}m, vel=${first.speed}m/s, lotes=$batches"
+        )
+        val startedAt = System.currentTimeMillis()
         var sent = 0
         try {
             var batch = 0
@@ -231,6 +287,7 @@ class DroneLink {
                 if (!isOpen) break
                 val start = batch * DroneProtocol.MAX_WAYPOINTS
                 val end = minOf(start + DroneProtocol.MAX_WAYPOINTS, total)
+                val batchStart = System.currentTimeMillis()
                 if (batches > 1) {
                     val msg = "Enviando lote ${batch + 1}/$batches (${start + 1}-$end de $total)"
                     Logger.log("WP", msg)
@@ -239,7 +296,7 @@ class DroneLink {
                 for (idx in start until end) {
                     if (!isOpen) break
                     if (!sendRaw(DroneProtocol.frame(bodies[idx], 0, false))) {
-                        Logger.log("WP", "falha ao enviar waypoint ${idx + 1}")
+                        Logger.error("WP", "falha ao enviar waypoint ${idx + 1}/$total")
                         return sent
                     }
                     if (!isOpen) break
@@ -247,11 +304,19 @@ class DroneLink {
                     onProgress?.invoke(sent, total)
                     if (idx < total - 1) Thread.sleep(delayMs)
                 }
+                Logger.log(
+                    "WP",
+                    "lote ${batch + 1}/$batches concluido em ${System.currentTimeMillis() - batchStart} ms (total $sent/$total)"
+                )
                 batch++
                 if (batch < batches && isOpen) Thread.sleep(150)
             }
         } catch (_: InterruptedException) {
+            Logger.warn("WP", "envio interrompido em $sent/$total")
         }
+        val elapsed = System.currentTimeMillis() - startedAt
+        Logger.log("WP", "envio fim: $sent/$total em $elapsed ms")
+        if (sent < total) Logger.warn("WP", "envio incompleto: $sent de $total waypoints")
         return sent
     }
 

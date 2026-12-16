@@ -58,10 +58,22 @@ O build e feito via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Estado do GPS
 
-- O log salvo em `Android/data/com.hy.dronecontrol/files/drone-control.log` guarda os primeiros pacotes de cada tipo (hex) e os eventos.
-- O CSV de voo (`flight-*.csv`) grava hora, lat, lon, alt, yaw, tensao e satelites a cada 400 ms para uso no geotag.
+- O log fica em `Android/data/com.hy.dronecontrol/files/`:
+  - `drone-control.log`: sessao atual (uma por execucao do app).
+  - `logs/session-<data>.log`: sessoes anteriores (mantem as 30 ultimas).
+  - `logs/crash-<data>.txt`: stack trace + ultimas 400 linhas quando o app fecha por erro (mantem os 10 ultimos).
+  - `flight-<data>.csv`: telemetria de voo a cada ~400 ms.
+  - `missions/mission-<data>.json`: plano gerado (poligono, waypoints, parametros).
+- Toque no botao **Logs** (ou segure o texto de status) para ver as estatisticas de rede/telemetria e as ultimas linhas. O botao **Compartilhar** gera um ZIP (`drone-logs-<data>.zip`) com o log atual, sessoes, crashes, CSVs de voo, missoes JSON/KML e `resumo.txt`, e abre o menu de compartilhamento (WhatsApp/e-mail/Drive).
+- Niveis do log: `D` (debug), `I` (info), `W` (aviso) e `E` (erro), com data/hora em ms, tag e nome da thread. Rotacao em 8 MB.
+- CSV de voo: `hora,lat,lon,alt,yaw,volt,sat,speedH,speedV,roll,pitch,dist` (as 7 primeiras colunas sao compativeis com as ferramentas antigas).
 - Sem fix de GPS, o drone envia lat/lon zero e o app mostra "GPS drone: sem fix".
 - A validacao de campo (lat/lon corretos com fotos e log) ainda depende de voo real.
+
+## Testes
+
+- `gradle :app:testDebugUnitTest` roda os testes JVM (`app/src/test/java/com/hy/dronecontrol/`), que travam o layout dos pacotes (CRC, frame, waypoint de 16 bytes, parse/checksum e telemetria 140/139/63/156/157) e as regras do planejador (GSD, limites de altitude/velocidade e varredura).
+- O workflow roda os testes antes de gerar o APK; se algum teste falhar, o build para.
 
 ## Aviso importante
 

@@ -1,6 +1,5 @@
 package com.hy.dronecontrol
 
-import android.util.Log
 import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPFile
 import org.apache.commons.net.ftp.FTPReply
@@ -103,10 +102,12 @@ class PhotoDownloader {
                 ftp.defaultTimeout = 5000
                 ftp.connect(HOST, 21)
                 if (!FTPReply.isPositiveCompletion(ftp.replyCode)) {
+                    Logger.logLimited("ftp-connect", TAG, "conexao FTP recusada: ${ftp.replyCode} ${ftp.replyString}", 5000L)
                     try { ftp.disconnect() } catch (_: Exception) { }
                     return null
                 }
                 if (!ftp.login(USER, PASS)) {
+                    Logger.error(TAG, "login FTP falhou: ${ftp.replyCode} ${ftp.replyString}")
                     try { ftp.disconnect() } catch (_: Exception) { }
                     return null
                 }
@@ -119,7 +120,7 @@ class PhotoDownloader {
                     val photos = try {
                         listPhotos(ftp, dir)
                     } catch (e: Exception) {
-                        Log.e(TAG, "list $dir err: $e")
+                        Logger.logLimited("ftp-list-$dir", "FTP", "list $dir err: $e", 5000L)
                         emptyList()
                     }
                     for (p in photos) {
@@ -140,6 +141,7 @@ class PhotoDownloader {
 
                 localDir.mkdirs()
                 val fullRemote = photo.dir.trimEnd('/') + "/" + photo.name
+                Logger.log(TAG, "baixando ${photo.name} (${photo.size} bytes) de ${photo.dir}")
                 val tmp = File(localDir, photo.name + ".part")
                 if (tmp.exists()) tmp.delete()
                 val out = FileOutputStream(tmp)
@@ -151,24 +153,24 @@ class PhotoDownloader {
                 try { ftp.disconnect() } catch (_: Exception) { }
                 if (!ok) {
                     tmp.delete()
-                    Log.e(TAG, "falha ao baixar ${photo.name}")
+                    Logger.error(TAG, "falha ao baixar ${photo.name} (${photo.dir})")
                     return null
                 }
                 if (photo.size > 0L && tmp.length() != photo.size) {
-                    Log.e(TAG, "tamanho diferente para ${photo.name}: ${tmp.length()} != ${photo.size}")
+                    Logger.error(TAG, "tamanho diferente para ${photo.name}: ${tmp.length()} != ${photo.size}")
                     tmp.delete()
                     return null
                 }
                 val dest = uniqueLocalFile(localDir, photo.name)
                 if (!tmp.renameTo(dest)) {
-                    Log.e(TAG, "falha ao renomear ${tmp.name} -> ${dest.name}")
+                    Logger.error(TAG, "falha ao renomear ${tmp.name} -> ${dest.name}")
                     tmp.delete()
                     return null
                 }
                 Logger.log(TAG, "foto baixada ${photo.name} (${dest.length()} bytes) de ${photo.dir}")
                 DownloadedPhoto(dest, photo.name, photo.dir, photo.timeMs)
             } catch (e: Exception) {
-                Log.e(TAG, "download err: $e")
+                Logger.logLimited("ftp-err", TAG, "download err: $e", 3000L)
                 try { ftp.disconnect() } catch (_: Exception) { }
                 null
             }
@@ -192,7 +194,10 @@ class PhotoDownloader {
                 val found = tryFindAndDownload(remoteDirs, localDir, minTimeMs, excludeNames)
                 if (found != null) return found
                 val now = System.currentTimeMillis()
-                if (now >= deadline) return null
+                if (now >= deadline) {
+                    Logger.warn(TAG, "timeout aguardando foto nova (${timeoutMs} ms) em $remoteDirs")
+                    return null
+                }
                 onWait?.invoke(now - start)
                 val left = deadline - now
                 try {

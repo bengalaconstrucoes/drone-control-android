@@ -1,10 +1,14 @@
 package com.hy.dronecontrol
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Point
+import android.graphics.Typeface
 import android.os.Environment
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
@@ -22,10 +26,12 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
@@ -36,6 +42,8 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,7 +155,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val alt: Double?,
         val yaw: Double?,
         val volt: Double?,
-        val sat: Int?
+        val sat: Int?,
+        val speedH: Double? = null,
+        val speedV: Double? = null,
+        val roll: Double? = null,
+        val pitch: Double? = null,
+        val dist: Int? = null
     )
 
     // Dados congelados no instante do clique em "Foto" para o geotag.
@@ -171,11 +184,38 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             handler.postDelayed(this, 2000)
         }
     }
+    private val heartbeatTick = object : Runnable {
+        override fun run() {
+            if (destroyed || isDestroyed) return
+            try {
+                Logger.state(heartbeatLine())
+            } catch (_: Throwable) {
+            }
+            handler.postDelayed(this, 30000)
+        }
+    }
+
+    private fun heartbeatLine(): String {
+        val t = synchronized(telemetry) {
+            "gps=${lastGps?.let { String.format(Locale.US, "%.6f,%.6f", it.first, it.second) } ?: "-"}" +
+                " alt=${telemetry.altM ?: "-"} yaw=${telemetry.yawDeg ?: "-"}" +
+                " bat=${telemetry.voltage ?: "-"} sat=${telemetry.satellites ?: "-"}"
+        }
+        val m = lastMission
+        return "link=${link.isOpen} telemetria=${link.hasTelemetry} video=$videoWanted " +
+            "missao=$missionActive foto=$nextPhotoIdx/${m?.photoPoints?.size ?: 0} " +
+            "wp=$nextWpIdx/${m?.waypoints?.size ?: 0} $t | ${link.statsLine()}"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Logger.init(applicationContext)
         Logger.log("APP", "onCreate")
+        if (savedInstanceState != null) Logger.log("APP", "activity recriada (estado salvo)")
+        Logger.lastCrash()?.let { crash ->
+            lastMsg = "Sessao anterior com erro. Toque Logs."
+            Logger.warn("APP", "crash anterior detectado: ${crash.name} (${crash.length()} bytes)")
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         supportActionBar?.hide()
         Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
@@ -188,6 +228,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         tvStatus = findViewById(R.id.status)
+        tvStatus.setOnLongClickListener {
+            showLogsDialog()
+            true
+        }
         map = findViewById(R.id.map)
         videoView = findViewById(R.id.video)
         edAlt = findViewById(R.id.edAlt)
@@ -216,6 +260,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 clearRoute()
                 updatePoly()
                 lastMsg = "Area: ${polyPoints.size} pontos"
+                Logger.log(
+                    "AREA",
+                    String.format(
+                        Locale.US, "ponto %d: %.7f,%.7f", polyPoints.size, p.latitude, p.longitude
+                    )
+                )
                 refreshStatus()
                 return true
             }
@@ -226,8 +276,26 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         link.onPacket = packet@ { data ->
             if (destroyed) return@packet
-            val packets = DroneProtocol.parsePackets(data)
-            if (packets.isEmpty()) return@packet
+            val parsed = DroneProtocol.parse(data)
+            link.reportCrcErrors(parsed.crcErrors)
+            if (parsed.crcErrors > 0) {
+                Logger.logLimited(
+                    "crc",
+                    "UDP",
+                    "checksum invalido (${parsed.crcErrors}) em ${data.size} bytes: ${Logger.hexString(data)}",
+                    5000L
+                )
+            }
+            val packets = parsed.packets
+            if (packets.isEmpty()) {
+                Logger.logLimited(
+                    "udp-invalido",
+                    "UDP",
+                    "datagrama sem pacote valido (${data.size} bytes): ${Logger.hexString(data)}",
+                    10000L
+                )
+                return@packet
+            }
             val gps = synchronized(telemetry) {
                 var anyGps = false
                 for (p in packets) {
@@ -238,7 +306,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     val lat = telemetry.lat
                     val lon = telemetry.lon
                     if (lat == null || lon == null) null
-                    else Snapshot(lat, lon, telemetry.altM, telemetry.yawDeg, telemetry.voltage, telemetry.satellites)
+                    else Snapshot(
+                        lat, lon, telemetry.altM, telemetry.yawDeg, telemetry.voltage,
+                        telemetry.satellites, telemetry.speedH, telemetry.speedV,
+                        telemetry.rollDeg, telemetry.pitchDeg, telemetry.distanceM
+                    )
                 }
             }
             if (gps != null) {
@@ -248,9 +320,22 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 val jump = prev != null && now - lastGpsMs < 5000 &&
                     distanceM(prev.first, prev.second, gps.lat, gps.lon) > 150.0
                 if (!jump) {
+                    if (prev == null) {
+                        Logger.log(
+                            "GPS",
+                            String.format(
+                                Locale.US,
+                                "primeiro fix %.7f,%.7f alt=%s sat=%s bat=%s",
+                                gps.lat, gps.lon, gps.alt, gps.sat, gps.volt
+                            )
+                        )
+                    }
                     lastGps = Pair(gps.lat, gps.lon)
                     lastGpsMs = now
-                    Logger.flight(gps.lat, gps.lon, gps.alt, gps.yaw, gps.volt, gps.sat)
+                    Logger.flight(
+                        gps.lat, gps.lon, gps.alt, gps.yaw, gps.volt, gps.sat,
+                        gps.speedH, gps.speedV, gps.roll, gps.pitch, gps.dist
+                    )
                     runOnUiThread {
                         if (destroyed || isDestroyed) return@runOnUiThread
                         if (droneMarker == null) {
@@ -265,6 +350,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         updateMissionProgress(gps.lat, gps.lon)
                         refreshStatus()
                     }
+                } else {
+                    Logger.logLimited(
+                        "gps-jump",
+                        "GPS",
+                        String.format(
+                            Locale.US,
+                            "salto de GPS ignorado (%.0f m em %d ms): %.7f,%.7f -> %.7f,%.7f",
+                            prev?.let { distanceM(it.first, it.second, gps.lat, gps.lon) } ?: 0.0,
+                            now - lastGpsMs, prev?.first ?: 0.0, prev?.second ?: 0.0, gps.lat, gps.lon
+                        ),
+                        3000L
+                    )
                 }
             }
         }
@@ -278,6 +375,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         link.onProgress = progress@ { sent, total ->
             if (destroyed) return@progress
+            Logger.logLimited("wp-progresso", "WP", "progresso $sent/$total", 500L)
             runOnUiThread {
                 if (destroyed || isDestroyed) return@runOnUiThread
                 lastMsg = "Enviando $sent/$total"
@@ -286,6 +384,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         findViewById<Button>(R.id.btnConnect).setOnClickListener {
+            Logger.log(
+                "UI",
+                "Conectar: link=${link.isOpen} telemetria=${link.hasTelemetry} wifi=${droneWifi()}"
+            )
             if (link.hasTelemetry) {
                 lastMsg = "Ja conectado"
             } else if (link.isOpen) {
@@ -375,6 +477,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         findViewById<Button>(R.id.btnKml).setOnClickListener { exportKml() }
         findViewById<Button>(R.id.btnStop).setOnClickListener {
+            Logger.log("UI", "Desconectar solicitado: ${link.statsLine()}")
             videoWanted = false
             videoDecoder?.stop()
             videoDecoder = null
@@ -386,6 +489,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         findViewById<Button>(R.id.btnFlightMode).setOnClickListener {
             flightMode = !flightMode
+            Logger.log("UI", "modo voo=$flightMode video=$videoWanted")
             applyFlightMode()
         }
 
@@ -399,8 +503,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             map.setTileSource(src)
             findViewById<Button>(R.id.btnMapToggle).text = label
             lastMsg = "Mapa: $label"
+            Logger.log("UI", "mapa: $label")
             refreshStatus()
         }
+        findViewById<Button>(R.id.btnLogs).setOnClickListener { showLogsDialog() }
 
         findViewById<Button>(R.id.btnRTH).setOnClickListener {
             if (!link.isOpen) {
@@ -412,6 +518,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 .setTitle("Confirmar RTH")
                 .setMessage("O drone voltara para o ponto de decolagem. Continuar?")
                 .setPositiveButton("RTH") { _, _ ->
+                    Logger.warn("RTH", "RTH confirmado pelo usuario")
                     link.sendRTH()
                     lastMsg = "RTH acionado"
                     refreshStatus()
@@ -470,6 +577,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         photoInProgress = true
         val shot = captureShot()
+        val origin = if (auto) "auto" else "manual"
+        Logger.log("PHOTO", "$origin pedido (idx=${if (auto) lastAutoPhotoTriggered else -1}) ${shotDesc(shot)}")
         link.sendPhoto()
         if (!auto) {
             lastMsg = "Foto pedida..."
@@ -493,8 +602,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     try {
                         geotag(dl.file, shot)
                     } catch (e: Exception) {
-                        Logger.log("PHOTO", "geotag err: $e")
+                        Logger.error("PHOTO", "geotag err ${dl.file.name}: $e")
                     }
+                    Logger.log(
+                        "PHOTO",
+                        "foto $origin baixada ${dl.file.name} (${dl.file.length()} bytes) ${shotDesc(shot)}"
+                    )
                     runOnUiThread {
                         if (!destroyed && !isDestroyed) {
                             lastMsg = if (auto) "Foto auto: ${dl.file.name}" else "Foto salva: ${dl.file.name}"
@@ -502,7 +615,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                         }
                     }
                 } else {
-                    Logger.log("PHOTO", "nenhuma foto nova encontrada via FTP")
+                    Logger.warn("PHOTO", "nenhuma foto nova encontrada via FTP ($origin)")
                     runOnUiThread {
                         if (!destroyed && !isDestroyed) {
                             lastMsg = "Foto pedida (sem foto nova)"
@@ -542,6 +655,140 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 dist = telemetry.distanceM,
                 timeMs = System.currentTimeMillis()
             )
+        }
+    }
+
+    private fun shotDesc(s: ShotInfo): String =
+        "lat=${s.lat} lon=${s.lon} alt=${s.alt} yaw=${s.yaw} vel=${s.speedH} " +
+            "bat=${s.volt} sat=${s.sat} dist=${s.dist}"
+
+    private fun showLogsDialog() {
+        val tv = TextView(this).apply {
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(24, 16, 24, 16)
+            text = buildString {
+                append("Conexao: ")
+                append(
+                    if (link.isOpen) {
+                        if (link.hasTelemetry) "telemetria OK" else "aguardando drone"
+                    } else "desconectada"
+                )
+                append('\n')
+                append(link.statsLine())
+                append("\n\n")
+                append(Logger.recent(120).joinToString("\n"))
+            }
+        }
+        val scroll = ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this)
+            .setTitle("Logs / diagnostico")
+            .setView(scroll)
+            .setPositiveButton("Compartilhar") { _, _ -> shareLogsAsync() }
+            .setNeutralButton("Copiar caminho") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("logs", Logger.logDirPath()))
+                lastMsg = "Pasta de logs copiada"
+                refreshStatus()
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    /**
+     * Gera o ZIP em segundo plano (logs, sessoes, crashes, voos e missoes) e
+     * abre o menu de compartilhamento na thread da UI.
+     */
+    private fun shareLogsAsync() {
+        lastMsg = "Gerando pacote de logs..."
+        refreshStatus()
+        Thread({
+            val zip = try {
+                Logger.exportBundle()
+            } catch (e: Exception) {
+                Logger.error("LOG", "export err: $e")
+                null
+            }
+            runOnUiThread {
+                if (destroyed || isDestroyed) return@runOnUiThread
+                if (zip == null) {
+                    lastMsg = "Falha ao gerar o ZIP de logs"
+                    refreshStatus()
+                    return@runOnUiThread
+                }
+                try {
+                    val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", zip)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Logs DroneControl")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(send, "Compartilhar logs"))
+                    lastMsg = "Logs prontos: ${zip.name}"
+                } catch (e: Exception) {
+                    Logger.error("LOG", "share err: $e")
+                    lastMsg = "Falha ao compartilhar: ${e.message}"
+                }
+                refreshStatus()
+            }
+        }, "log-export").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    /** Avisos de pre-voo mostrados antes de enviar a missao (nao bloqueiam). */
+    private fun preflightWarnings(): String {
+        val sb = StringBuilder()
+        if (!link.isOpen) sb.append("- Sem conexao UDP (toque Conectar)\n")
+        else if (!link.hasTelemetry) sb.append("- Conectado, mas sem telemetria do drone\n")
+        val v = synchronized(telemetry) { telemetry.voltage }
+        if (v != null && v > 0.1 && v < 7.2) {
+            sb.append(String.format(Locale.US, "- Bateria baixa: %.1f V\n", v))
+        }
+        val sat = synchronized(telemetry) { telemetry.satellites }
+        if (sat != null && sat < 6) sb.append("- Poucos satelites: $sat (min. 6)\n")
+        if (lastGps == null) sb.append("- GPS do drone sem fix\n")
+        if (!droneWifi()) sb.append("- WiFi do drone nao detectado\n")
+        return sb.toString()
+    }
+
+    /** Salva o plano em JSON (vai junto no ZIP de logs). */
+    private fun saveMissionPlan(m: MissionPlanner.Mission) {
+        try {
+            val dir = File(getExternalFilesDir(null) ?: filesDir, "missions").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val f = File(dir, "mission-$stamp.json")
+            val root = JSONObject()
+            root.put("app", "DroneControl")
+            root.put("gerado", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date()))
+            root.put("altitude_m", m.waypoints.firstOrNull()?.alt ?: 0.0)
+            root.put("velocidade_ms", m.waypoints.firstOrNull()?.speed ?: 0.0)
+            root.put("camera", spCam.selectedItem?.toString() ?: "?")
+            root.put("gsd_cm", m.gsdCm)
+            root.put("fotos", m.photos)
+            root.put("distancia_m", m.distance)
+            root.put("tempo_s", m.timeS)
+            root.put("faixa_m", m.lineGap)
+            root.put("intervalo_foto_m", m.shotGap)
+            root.put("intervalo_foto_s", m.photoIntervalS)
+            root.put("poligono", JSONArray().apply {
+                for (p in polyPoints) put(JSONArray().put(p.latitude).put(p.longitude))
+            })
+            root.put("waypoints", JSONArray().apply {
+                for (w in m.waypoints) {
+                    put(JSONObject().put("lat", w.lat).put("lon", w.lon).put("alt", w.alt).put("speed", w.speed))
+                }
+            })
+            root.put("fotos_pontos", JSONArray().apply {
+                for (p in m.photoPoints) put(JSONArray().put(p.first).put(p.second))
+            })
+            f.writeText(root.toString(2))
+            Logger.log("MISSION", "plano salvo: ${f.absolutePath} (${f.length()} bytes)")
+        } catch (e: Exception) {
+            Logger.error("MISSION", "falha ao salvar plano: $e")
         }
     }
 
@@ -622,6 +869,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         val polySnapshot = ArrayList(polyPoints)
         val poly = polySnapshot.map { Pair(it.latitude, it.longitude) }
+        Logger.log(
+            "MISSION",
+            "gerar: alt=$alt m, sobreposicao=$ovPct%, velocidade=$spd m/s, " +
+                "camera=${cam.name} (${cam.imageW}x${cam.imageH}), vertices=${poly.size}, " +
+                "pontosArea=${polyPoints.size}"
+        )
         lastMsg = "Gerando missao..."
         refreshStatus()
         Thread({
@@ -631,12 +884,22 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 m = MissionPlanner.plan(poly, alt, cam, ovPct / 100.0, ovPct / 100.0, spd)
             } catch (e: Exception) {
                 err = e.message
+                Logger.error("MISSION", "falha ao gerar missao: ${e.javaClass.simpleName}: ${e.message}")
             }
             runOnUiThread {
                 generatingMission = false
                 if (destroyed || isDestroyed) return@runOnUiThread
                 val mission = m
                 if (mission != null) {
+                    Logger.log(
+                        "MISSION",
+                        "gerada: ${mission.waypoints.size} waypoints, ${mission.photoPoints.size} fotos, " +
+                            "${String.format(Locale.US, "%.1f m", mission.distance)}, " +
+                            "${String.format(Locale.US, "~%.1f min", mission.timeS / 60.0)}, " +
+                            "GSD ${String.format(Locale.US, "%.2f cm", mission.gsdCm)}, " +
+                            "faixa ${String.format(Locale.US, "%.1f m", mission.lineGap)}, " +
+                            "foto a cada ${String.format(Locale.US, "%.1f m / %.1f s", mission.shotGap, mission.photoIntervalS)}"
+                    )
                     showMission(mission)
                 } else {
                     lastMsg = "Erro: ${err ?: "falha ao gerar missao"}"
@@ -688,14 +951,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         )
         lastMsg = "Missao: $summary"
         refreshStatus()
+        Logger.log("MISSION", "mostrando missao: $summary | ${m.waypoints.size} waypoints | ${m.photoPoints.size} fotos")
+        saveMissionPlan(m)
         val batches = (m.waypoints.size + DroneProtocol.MAX_WAYPOINTS - 1) / DroneProtocol.MAX_WAYPOINTS
         val batchNote = if (batches > 1) {
             "\n\nAtencao: o protocolo envia em lotes de ${DroneProtocol.MAX_WAYPOINTS} pontos; serao $batches lotes."
         } else ""
         val altText = String.format(Locale.US, "%.0f", m.waypoints.firstOrNull()?.alt ?: 0.0)
+        val warnings = preflightWarnings()
+        if (warnings.isNotEmpty()) {
+            Logger.warn("MISSION", "avisos de pre-voo:\n$warnings")
+        }
+        val warnText = if (warnings.isNotEmpty()) "\n\nAvisos:\n$warnings" else ""
         AlertDialog.Builder(this)
             .setTitle("Enviar missao?")
-            .setMessage("$summary\n\nAltura: $altText m\nPontos de voo: ${m.waypoints.size}\nPontos de foto: ${m.photoPoints.size}$batchNote\n\nEnviar para o drone agora?")
+            .setMessage("$summary\n\nAltura: $altText m\nPontos de voo: ${m.waypoints.size}\nPontos de foto: ${m.photoPoints.size}$batchNote$warnText\n\nEnviar para o drone agora?")
             .setPositiveButton("Enviar") { _, _ -> sendMission(m) }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -708,18 +978,25 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             return
         }
         if (!link.isOpen) {
+            Logger.warn("WP", "envio cancelado: link fechado")
             lastMsg = "Toque Conectar antes de enviar"
             refreshStatus()
             return
         }
+        Logger.log(
+            "WP",
+            "envio solicitado: ${m.waypoints.size} pontos, alt=${m.waypoints.firstOrNull()?.alt}, " +
+                "vel=${m.waypoints.firstOrNull()?.speed}, gps=${lastGps}, telemetria=${link.hasTelemetry}"
+        )
         sendingMission = true
         Thread({
             val n = if (destroyed) 0 else try {
                 link.sendWaypoints(m.waypoints)
             } catch (e: Exception) {
-                Logger.log("WP", "send err: $e")
+                Logger.error("WP", "send err: ${e.javaClass.simpleName}: ${e.message}")
                 0
             }
+            Logger.log("WP", "resultado do envio: $n/${m.waypoints.size} waypoints")
             sendingMission = false
             runOnUiThread {
                 if (destroyed || isDestroyed) return@runOnUiThread
@@ -1003,10 +1280,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        Logger.log("APP", "onResume")
         map.onResume()
         refreshStatus()
         handler.removeCallbacks(statusTick)
         handler.post(statusTick)
+        handler.removeCallbacks(heartbeatTick)
+        handler.post(heartbeatTick)
         if (videoWanted && surface != null && videoDecoder == null) {
             videoDecoder = VideoDecoder(surface!!)
             videoDecoder?.start()
@@ -1014,7 +1294,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun onPause() {
+        Logger.log("APP", "onPause | ${link.statsLine()}")
         handler.removeCallbacks(statusTick)
+        handler.removeCallbacks(heartbeatTick)
         map.onPause()
         videoDecoder?.stop()
         videoDecoder = null
@@ -1022,6 +1304,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        Logger.log("APP", "onDestroy | ${link.statsLine()}")
         destroyed = true
         handler.removeCallbacksAndMessages(null)
         link.onPacket = null

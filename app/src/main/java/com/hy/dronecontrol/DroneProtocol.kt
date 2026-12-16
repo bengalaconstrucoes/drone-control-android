@@ -165,9 +165,18 @@ object DroneProtocol {
 
     // Extrai pacotes validos de um datagrama. Um mesmo datagrama pode conter
     // varios pacotes concatenados; bytes invalidos/corrompidos sao ignorados.
-    fun parsePackets(data: ByteArray): List<ByteArray> {
+    data class ParseResult(
+        val packets: List<ByteArray>,
+        val rejectedBytes: Int,
+        val crcErrors: Int
+    )
+
+    fun parsePackets(data: ByteArray): List<ByteArray> = parse(data).packets
+
+    fun parse(data: ByteArray): ParseResult {
         val out = ArrayList<ByteArray>(1)
         var i = 0
+        var crcErrors = 0
         while (i + 3 < data.size) {
             if (u8(data, i) != 0x58) {
                 i++
@@ -180,10 +189,12 @@ object DroneProtocol {
                 out.add(data.copyOfRange(i, i + total))
                 i += total
             } else {
+                crcErrors++
                 i++
             }
         }
-        return out
+        val used = out.sumOf { it.size }
+        return ParseResult(out, (data.size - used).coerceAtLeast(0), crcErrors)
     }
 
     // Decodifica um pacote de telemetria (magic 0x58) no estado recebido.
