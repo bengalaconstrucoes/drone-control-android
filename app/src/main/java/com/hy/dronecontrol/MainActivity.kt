@@ -99,8 +99,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var flightMode = false
     private var missionSpeed = 5.0
     private var mapMode = 0 // 0 OSM, 1 satelite, 2 OpenAerialMap
+    @Volatile
     private var photoInProgress = false
+    @Volatile
     private var autoPhotoEnabled = true
+    @Volatile
     private var lastAutoPhotoTriggered = -1
     private var homeLat: Double? = null
     private var homeLon: Double? = null
@@ -473,40 +476,52 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             refreshStatus()
         }
         Thread({
-            val base = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-            val dir = File(base ?: cacheDir, "DroneControl").apply { mkdirs() }
-            val exclude = lastDownloadedPhoto?.let { setOf(it) } ?: emptySet()
-            val dl = PhotoDownloader.waitForNewPhoto(
-                remoteDirs = listOf("/tmp/photo/", "/mnt/photo/"),
-                localDir = dir,
-                minTimeMs = shot.timeMs,
-                excludeNames = exclude,
-                timeoutMs = 30000L,
-                pollMs = 1000L
-            )
-            if (dl != null) {
-                if (!destroyed) lastDownloadedPhoto = dl.remoteName
-                try {
-                    geotag(dl.file, shot)
-                } catch (e: Exception) {
-                    Logger.log("PHOTO", "geotag err: $e")
-                }
-                runOnUiThread {
-                    if (!destroyed && !isDestroyed) {
-                        lastMsg = if (auto) "Foto auto: ${dl.file.name}" else "Foto salva: ${dl.file.name}"
-                        refreshStatus()
+            try {
+                val base = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                val dir = File(base ?: cacheDir, "DroneControl").apply { mkdirs() }
+                val exclude = lastDownloadedPhoto?.let { setOf(it) } ?: emptySet()
+                val dl = PhotoDownloader.waitForNewPhoto(
+                    remoteDirs = listOf("/tmp/photo/", "/mnt/photo/"),
+                    localDir = dir,
+                    minTimeMs = shot.timeMs,
+                    excludeNames = exclude,
+                    timeoutMs = 30000L,
+                    pollMs = 1000L
+                )
+                if (dl != null) {
+                    if (!destroyed) lastDownloadedPhoto = dl.remoteName
+                    try {
+                        geotag(dl.file, shot)
+                    } catch (e: Exception) {
+                        Logger.log("PHOTO", "geotag err: $e")
+                    }
+                    runOnUiThread {
+                        if (!destroyed && !isDestroyed) {
+                            lastMsg = if (auto) "Foto auto: ${dl.file.name}" else "Foto salva: ${dl.file.name}"
+                            refreshStatus()
+                        }
+                    }
+                } else {
+                    Logger.log("PHOTO", "nenhuma foto nova encontrada via FTP")
+                    runOnUiThread {
+                        if (!destroyed && !isDestroyed) {
+                            lastMsg = "Foto pedida (sem foto nova)"
+                            refreshStatus()
+                        }
                     }
                 }
-            } else {
-                Logger.log("PHOTO", "nenhuma foto nova encontrada via FTP")
+            } catch (e: Exception) {
+                Logger.log("PHOTO", "download thread err: $e")
+            } finally {
+                photoInProgress = false
+                // Tenta disparar fotos automaticas pendentes da missao.
                 runOnUiThread {
-                    if (!destroyed && !isDestroyed) {
-                        lastMsg = "Foto pedida (sem foto nova)"
-                        refreshStatus()
+                    if (!destroyed && !isDestroyed && missionActive) {
+                        val gps = lastGps
+                        if (gps != null) updateMissionProgress(gps.first, gps.second)
                     }
                 }
             }
-            photoInProgress = false
         }, "photo-dl").apply {
             isDaemon = true
             start()
@@ -708,7 +723,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             sendingMission = false
             runOnUiThread {
                 if (destroyed || isDestroyed) return@runOnUiThread
-                if (n > 0) {
+                // So ativa a missao (e o rastreamento de fotos/waypoints) se o
+                // envio foi completo; envio parcial nao ativa rastreamento, para
+                // evitar disparos/fotos para pontos que o drone nao recebeu.
+                if (n == m.waypoints.size && n > 0) {
                     missionActive = true
                     nextPhotoIdx = 0
                     nextWpIdx = 0
@@ -720,6 +738,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     homeLon = lastGps?.second
                 } else {
                     missionActive = false
+                    lastMission = null
                 }
                 lastMsg = when {
                     n == m.waypoints.size -> "Missao enviada (${n} pts)"
@@ -741,6 +760,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         photoPointsOverlay = null
         lastMission = null
         missionActive = false
+        nextPhotoIdx = 0
+        nextWpIdx = 0
+        remainingPhotosCount = 0
+        remainingDistanceM = 0.0
+        remainingTimeS = 0.0
+        lastAutoPhotoTriggered = -1
         map.invalidate()
     }
 
@@ -810,14 +835,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val m = lastMission ?: return
         if (!missionActive) return
         // Avanca o indice de fotos tiradas conforme o drone chega perto.
-        val prevPhotoIdx = nextPhotoIdx
         while (nextPhotoIdx < m.photoPoints.size) {
             val (plat, plon) = m.photoPoints[nextPhotoIdx]
             if (distanceM(lat, lon, plat, plon) <= 12.0) nextPhotoIdx++ else break
         }
-        if (autoPhotoEnabled && missionActive && nextPhotoIdx > prevPhotoIdx && nextPhotoIdx - 1 > lastAutoPhotoTriggered) {
-            lastAutoPhotoTriggered = nextPhotoIdx - 1
-            requestPhoto(true)
+        // Dispara uma foto por ponto recem-passado. Se a foto anterior ainda
+        // esta sendo baixada, deixa os indices pendentes para o proximo ciclo
+        // (evita perder disparos e evitar duplicatas).
+        if (autoPhotoEnabled && missionActive && link.isOpen) {
+            while (lastAutoPhotoTriggered + 1 < nextPhotoIdx && !photoInProgress) {
+                lastAutoPhotoTriggered++
+                requestPhoto(true)
+            }
         }
         while (nextWpIdx < m.waypoints.size) {
             val w = m.waypoints[nextWpIdx]

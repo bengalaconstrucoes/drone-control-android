@@ -168,11 +168,11 @@ class DroneLink {
         }
     }
 
-    fun sendRaw(data: ByteArray) {
+    fun sendRaw(data: ByteArray): Boolean {
         synchronized(sendLock) {
-            if (!isOpen || socket == null) return
-            val s = socket ?: return
-            try {
+            if (!isOpen || socket == null) return false
+            val s = socket ?: return false
+            return try {
                 val pkt = DatagramPacket(
                     data, data.size,
                     InetAddress.getByName(DroneProtocol.DRONE_IP), DroneProtocol.UDP_PORT
@@ -181,8 +181,10 @@ class DroneLink {
                 if (data.size > 4 && (data[0].toInt() and 0xFF) == 0x48) {
                     Logger.log("UDP", "send ${data.size} bytes ${Logger.hexString(data)}")
                 }
+                true
             } catch (e: Exception) {
                 Logger.log("UDP", "send err: $e")
+                false
             }
         }
     }
@@ -236,7 +238,10 @@ class DroneLink {
                 }
                 for (idx in start until end) {
                     if (!isOpen) break
-                    sendRaw(DroneProtocol.frame(bodies[idx], 0, false))
+                    if (!sendRaw(DroneProtocol.frame(bodies[idx], 0, false))) {
+                        Logger.log("WP", "falha ao enviar waypoint ${idx + 1}")
+                        return sent
+                    }
                     if (!isOpen) break
                     sent++
                     onProgress?.invoke(sent, total)
